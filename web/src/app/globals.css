@@ -1,0 +1,89 @@
+@import "tailwindcss";
+
+@theme {
+  /* === Official PT TIMAH Brand Palette (Source of Truth) === */
+  --color-brand-navy: #19265a;
+  --color-brand-navy-dark: #182a55;
+  --color-brand-navy-active: #2d4b7d;
+  --color-brand-teal: #039aa7;
+  --color-brand-teal-hover: #038aa7;
+  --color-brand-slate: #3e5c74;
+  --color-brand-red: #ec1f24;
+  --color-brand-gold: #bda74a;
+  --color-brand-white: #ffffff;
+
+  /* === Surface, Neutral & Border Tokens (Figma TIMAH Web 01) === */
+  --color-app-bg: #f4f6fa;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f7f9fc;
+  --color-highlight: #edf4fe;
+  --color-border-default: #dfe5ee;
+  --color-border-input: #ccd6e2;
+  --color-border-control: #d1dae6;
+  --color-border-soft: #d5dee9;
+  --color-sidebar-divider: #3a4b70;
+
+  /* === Text Tokens === */
+  --color-text-primary: #14223a;
+  --color-text-secondary: #3e5c74;
+  --color-text-muted: #566680;
+  --color-text-subtle: #728198;
+  --color-text-on-dark: #e1e8f4;
+  --color-text-on-dark-muted: #b8c7e1;
+  --color-text-on-dark-label: #9dadcb;
+
+  /* === Semantic Status Tokens === */
+  --color-action-blue: #1654ac;
+  --color-status-success: #11735f;
+  --color-status-success-bg: #e1f5eb;
+  --color-status-warning: #915609;
+  --color-status-warning-bg: #fff3db;
+  --color-status-info: #087180;
+  --color-status-info-bg: #e2f7f9;
+  --color-status-danger: #c93b2f;
+  --color-status-danger-icon: #e96657;
+  --color-status-danger-bg: #ffeeef;
+  --color-status-neutral: #566680;
+  --color-status-neutral-bg: #e9edf3;
+
+  /* === Typography === */
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  background-color: #f4f6fa;
+  color: #14223a;
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #ccd6e2;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9dadcb;
+}
+
+/* Tabular numbers for aligned clocks, counts, and coordinates */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+

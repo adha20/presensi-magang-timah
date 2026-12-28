@@ -1,0 +1,61 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Next.js / Web builds
+.next/
+**/.next/
+out/
+**/out/
+dist/
+**/dist/
+build/
+**/build/
+.turbo/
+**/.turbo/
+coverage/
+**/coverage/
+
+# Mobile / Expo (persiapan folder mobile/)
+.expo/
+**/.expo/
+.expo-shared/
+**/android/
+**/ios/
+
+# Supabase local artifacts (persiapan folder supabase/)
+supabase/.branches/
+supabase/.temp/
+
+# TypeScript generated files
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment & secrets (tetap izinkan .env.example)
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Dokumentasi lokal & berkas non-kode (tidak perlu di-push ke GitHub)
+*.md
+*.pdf
+# Aktifkan baris di bawah ini jika ingin README.md ikut di-push:
+# !README.md
+
+# Logs & temporary files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tmp
+*.bak
+scratch/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
