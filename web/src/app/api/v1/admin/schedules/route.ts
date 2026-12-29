@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
   }
   const db = getSupabaseAdmin();
   let query = db.from("schedules").select("*").order("day_of_week", { ascending: true });
-  if (auth.actor.unitId) {
+  if (auth.actor.role !== "admin" && auth.actor.unitId) {
     query = query.eq("unit_id", auth.actor.unitId);
   }
   const { data, error } = await query;

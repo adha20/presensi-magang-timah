@@ -18,8 +18,6 @@ export async function GET(request: NextRequest) {
   let placementQuery = db.from("internships").select("id, intern_id");
   if (actor.role === "mentor") {
     placementQuery = placementQuery.eq("mentor_id", actor.id);
-  } else if (actor.role === "admin" && actor.unitId) {
-    placementQuery = placementQuery.eq("unit_id", actor.unitId);
   }
   if (internIdFilter) {
     placementQuery = placementQuery.eq("intern_id", internIdFilter);

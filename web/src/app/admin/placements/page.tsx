@@ -46,8 +46,14 @@ function PlacementsInner() {
     searchParams.get("tab") === "field" ? "field" : "base"
   );
   const [selectedInternId, setSelectedInternId] = useState(
-    interns[0]?.id ?? "int-026"
+    interns[0]?.id ?? ""
   );
+
+  useEffect(() => {
+    if ((!selectedInternId || !interns.some((u) => u.id === selectedInternId)) && interns[0]) {
+      setSelectedInternId(interns[0].id);
+    }
+  }, [interns, selectedInternId]);
 
   const selectedIntern = interns.find((u) => u.id === selectedInternId);
   const selectedIp = db.internships.find((i) => i.internId === selectedInternId);
@@ -56,12 +62,12 @@ function PlacementsInner() {
   );
 
   // Base form state
-  const [unitId, setUnitId] = useState(selectedIp?.unitId ?? db.units[0].id);
+  const [unitId, setUnitId] = useState(selectedIp?.unitId ?? db.units[0]?.id ?? "");
   const [mentorId, setMentorId] = useState(
-    selectedIp?.mentorId ?? mentors[0].id
+    selectedIp?.mentorId ?? mentors[0]?.id ?? ""
   );
   const [baseLocationId, setBaseLocationId] = useState(
-    selectedIp?.baseLocationId ?? db.locations[0].id
+    selectedIp?.baseLocationId ?? db.locations[0]?.id ?? ""
   );
   const [startDate, setStartDate] = useState(
     selectedIp?.startDate ?? "2026-12-01"
@@ -70,7 +76,9 @@ function PlacementsInner() {
 
   // Field assignment form state
   const [fieldLocId, setFieldLocId] = useState(
-    db.locations.find((l) => l.id === "loc-lokasi-b")?.id ?? db.locations[0].id
+    db.locations.find((l) => l.name.toLowerCase().includes("lokasi b"))?.id ??
+      db.locations[0]?.id ??
+      ""
   );
   const [fieldStart, setFieldStart] = useState("2026-12-28");
   const [fieldEnd, setFieldEnd] = useState("2026-12-29");
@@ -105,13 +113,13 @@ function PlacementsInner() {
     return formatTanggalPanjang(dt.toISOString().slice(0, 10));
   }, [fieldEnd]);
 
-  const handleSaveBase = (e: React.FormEvent) => {
+  const handleSaveBase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!unitId || !mentorId || !baseLocationId || !startDate || !endDate) {
       toast.error("Lengkapi seluruh isian penempatan terlebih dahulu.");
       return;
     }
-    const res = updatePlacement({
+    const res = await updatePlacement({
       internId: selectedInternId,
       unitId,
       mentorId,
@@ -129,13 +137,13 @@ function PlacementsInner() {
     });
   };
 
-  const handleSaveField = (e: React.FormEvent) => {
+  const handleSaveField = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fieldLocId || !fieldStart || !fieldEnd) {
       toast.error("Lengkapi seluruh isian tugas lapangan terlebih dahulu.");
       return;
     }
-    const res = addFieldAssignment({
+    const res = await addFieldAssignment({
       internId: selectedInternId,
       locationId: fieldLocId,
       startDate: fieldStart,

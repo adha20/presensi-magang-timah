@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
   const mentorIdFilter = url.searchParams.get("mentorId");
   const locationIdFilter = url.searchParams.get("locationId");
   const page = Math.max(1, Number(url.searchParams.get("page") || "1"));
-  const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get("pageSize") || "30")));
+  const pageSize = Math.min(500, Math.max(1, Number(url.searchParams.get("pageSize") || "30")));
 
   // Tentukan cakupan internship sesuai peran
   let internQuery = db
@@ -36,8 +36,6 @@ export async function GET(request: NextRequest) {
     internQuery = internQuery.eq("intern_id", actor.id);
   } else if (actor.role === "mentor") {
     internQuery = internQuery.eq("mentor_id", actor.id);
-  } else if (actor.role === "admin" && actor.unitId) {
-    internQuery = internQuery.eq("unit_id", actor.unitId);
   }
 
   if (internIdFilter && actor.role !== "intern") {

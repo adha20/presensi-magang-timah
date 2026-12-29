@@ -25,18 +25,24 @@ export default function LoginPage() {
   const [password, setPassword] = useState("password123");
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [forgotOpen, setForgotOpen] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    const res = login(email, password);
-    if (!res.ok) {
-      setErrorMsg(res.message);
-      return;
-    }
-    if (res.data) {
-      router.push(getHomePathForRole(res.data.user.role));
+    setSubmitting(true);
+    try {
+      const res = await login(email, password);
+      if (!res.ok) {
+        setErrorMsg(res.message);
+        return;
+      }
+      if (res.data) {
+        router.push(getHomePathForRole(res.data.user.role));
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -175,8 +181,8 @@ export default function LoginPage() {
               </button>
             </div>
 
-            <Button type="submit" size="lg" className="h-[50px] w-full">
-              {errorMsg ? "Coba lagi" : "Masuk"}
+            <Button type="submit" size="lg" className="h-[50px] w-full" disabled={submitting}>
+              {submitting ? "Memproses..." : errorMsg ? "Coba lagi" : "Masuk"}
               <ArrowRight className="h-[18px] w-[18px]" />
             </Button>
           </form>

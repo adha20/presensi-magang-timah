@@ -68,8 +68,8 @@ export default function MentorReviewDetailPage() {
     setPhotoOpen(true);
   };
 
-  const handleDecision = (decision: "approved" | "rejected", reason: string) => {
-    const res = decideReviewRequest({
+  const handleDecision = async (decision: "approved" | "rejected", reason: string) => {
+    const res = await decideReviewRequest({
       requestId: req.id,
       decision,
       reason,

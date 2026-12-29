@@ -38,7 +38,13 @@ const DEC_2026_CELLS: Array<{ day: number; iso: string; inMonth: boolean }> = [
 
 export default function AdminSchedulesPage() {
   const { db, updateSchedule, addHoliday, deleteHoliday } = useAppStore();
-  const currentSchedule = db.schedules[0];
+  const currentSchedule = db.schedules[0] ?? {
+    unitId: db.units[0]?.id ?? "",
+    workDays: [1, 2, 3, 4, 5],
+    checkInTime: "07:30",
+    checkOutTime: "16:30",
+    toleranceMinutes: 30,
+  };
 
   const [editOpen, setEditOpen] = useState(false);
   const [checkIn, setCheckIn] = useState(currentSchedule.checkInTime);
@@ -80,10 +86,10 @@ export default function AdminSchedulesPage() {
     setEditOpen(true);
   };
 
-  const handleSaveSchedule = (e: React.FormEvent) => {
+  const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     setSchedError(null);
-    const res = updateSchedule({
+    const res = await updateSchedule({
       unitId: currentSchedule.unitId,
       workDays,
       checkInTime: checkIn,
@@ -98,10 +104,10 @@ export default function AdminSchedulesPage() {
     setEditOpen(false);
   };
 
-  const handleAddHoliday = (e: React.FormEvent) => {
+  const handleAddHoliday = async (e: React.FormEvent) => {
     e.preventDefault();
     setHolError(null);
-    const res = addHoliday({ name: holName, date: holDate });
+    const res = await addHoliday({ name: holName, date: holDate });
     if (!res.ok) {
       setHolError(res.message);
       return;
@@ -297,8 +303,12 @@ export default function AdminSchedulesPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      deleteHoliday(h.id);
+                    onClick={async () => {
+                      const res = await deleteHoliday(h.id);
+                      if (!res.ok) {
+                        toast.error(res.message);
+                        return;
+                      }
                       toast.success("Hari libur dihapus.");
                     }}
                     className="p-1 text-text-subtle hover:text-[#c93b2f] cursor-pointer"

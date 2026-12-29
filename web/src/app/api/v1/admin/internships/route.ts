@@ -29,8 +29,6 @@ export async function GET(request: NextRequest) {
 
   if (auth.actor.role === "mentor") {
     query = query.eq("mentor_id", auth.actor.id);
-  } else if (auth.actor.unitId) {
-    query = query.eq("unit_id", auth.actor.unitId);
   }
   const { data, error } = await query;
   if (error) {

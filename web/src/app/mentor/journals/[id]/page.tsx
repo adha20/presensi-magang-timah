@@ -40,10 +40,10 @@ export default function MentorJournalDetailPage() {
     (r) => r.attendanceDayId === log.attendanceDayId && r.status === "pending"
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    const res = addJournalComment({ logId: log.id, content: commentText });
+    const res = await addJournalComment({ logId: log.id, content: commentText });
     if (!res.ok) {
       setErrorMsg(res.message);
       return;

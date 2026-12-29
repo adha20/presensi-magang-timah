@@ -77,12 +77,18 @@ export default function AdminAccountsPage() {
   } | null>(null);
 
   // Invite mentor state
-  const [mentorName, setMentorName] = useState("Rizki Saputra");
-  const [mentorEmail, setMentorEmail] = useState("rizki.baru@timah.example");
-  const [mentorUnit, setMentorUnit] = useState(db.units[0]?.id ?? "unit-non-erp");
+  const [mentorName, setMentorName] = useState("");
+  const [mentorEmail, setMentorEmail] = useState("");
+  const [mentorUnit, setMentorUnit] = useState(db.units[0]?.id ?? "");
   const [mentorPassword, setMentorPassword] = useState("");
   const [showMentorPassword, setShowMentorPassword] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if ((!mentorUnit || !db.units.some((u) => u.id === mentorUnit)) && db.units[0]) {
+      setMentorUnit(db.units[0].id);
+    }
+  }, [db.units, mentorUnit]);
 
   // Edit period state
   const [editStart, setEditStart] = useState("");
@@ -171,10 +177,10 @@ export default function AdminAccountsPage() {
     setPeriodError(null);
   };
 
-  const handleSavePeriod = (e: React.FormEvent) => {
+  const handleSavePeriod = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editPeriodId) return;
-    const res = updateInternshipPeriod(editPeriodId, editStart, editEnd);
+    const res = await updateInternshipPeriod(editPeriodId, editStart, editEnd);
     if (!res.ok) {
       setPeriodError(res.message);
       return;
@@ -186,10 +192,10 @@ export default function AdminAccountsPage() {
     });
   };
 
-  const handleInviteMentor = (e: React.FormEvent) => {
+  const handleInviteMentor = async (e: React.FormEvent) => {
     e.preventDefault();
     setInviteError(null);
-    const res = inviteMentor({
+    const res = await inviteMentor({
       fullName: mentorName,
       email: mentorEmail,
       unitId: mentorUnit,
@@ -223,13 +229,13 @@ export default function AdminAccountsPage() {
     setEditAccError(null);
   };
 
-  const handleSaveAccount = (e: React.FormEvent) => {
+  const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editAccountTarget) return;
     setEditAccError(null);
     const res =
       editAccountTarget.role === "intern"
-        ? updateIntern({
+        ? await updateIntern({
             internId: editAccountTarget.id,
             fullName: editAccName,
             email: editAccEmail,
@@ -238,7 +244,7 @@ export default function AdminAccountsPage() {
             accessStatus: editAccStatus,
             newPassword: editAccPassword || undefined,
           })
-        : updateMentor({
+        : await updateMentor({
             mentorId: editAccountTarget.id,
             fullName: editAccName,
             email: editAccEmail,
@@ -257,13 +263,13 @@ export default function AdminAccountsPage() {
     });
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleteError(null);
     const res =
       deleteTarget.role === "intern"
-        ? deleteIntern(deleteTarget.id)
-        : deleteMentor(deleteTarget.id);
+        ? await deleteIntern(deleteTarget.id)
+        : await deleteMentor(deleteTarget.id);
     if (!res.ok) {
       setDeleteError(res.message);
       return;

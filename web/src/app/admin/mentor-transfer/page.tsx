@@ -43,7 +43,7 @@ export default function AdminMentorTransferPage() {
     [db.users]
   );
 
-  const [internId, setInternId] = useState(interns[0]?.id ?? "int-026");
+  const [internId, setInternId] = useState(interns[0]?.id ?? "");
   const selectedIp = db.internships.find((i) => i.internId === internId);
   const currentMentor = mentors.find((m) => m.id === selectedIp?.mentorId);
 
@@ -52,10 +52,23 @@ export default function AdminMentorTransferPage() {
   );
 
   const [newMentorId, setNewMentorId] = useState(
-    availableReplacements.find((m) => m.id === "usr-mentor-rizki")?.id ??
-      availableReplacements[0]?.id ??
-      ""
+    availableReplacements[0]?.id ?? ""
   );
+
+  React.useEffect(() => {
+    if ((!internId || !interns.some((u) => u.id === internId)) && interns[0]) {
+      setInternId(interns[0].id);
+    }
+  }, [interns, internId]);
+
+  React.useEffect(() => {
+    if (
+      (!newMentorId || !availableReplacements.some((m) => m.id === newMentorId)) &&
+      availableReplacements[0]
+    ) {
+      setNewMentorId(availableReplacements[0].id);
+    }
+  }, [availableReplacements, newMentorId]);
   const [effectiveDate, setEffectiveDate] = useState("2026-12-24");
   const [reason, setReason] = useState(
     "Penyesuaian pembimbing untuk tahap pengujian aplikasi."
@@ -78,8 +91,8 @@ export default function AdminMentorTransferPage() {
       (l) => l.internId === internId && l.status === "pending"
     ).length;
 
-  const handleConfirm = () => {
-    const res = transferMentor({
+  const handleConfirm = async () => {
+    const res = await transferMentor({
       internId,
       newMentorId,
       effectiveDate,

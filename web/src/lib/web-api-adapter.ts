@@ -296,7 +296,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
           base_location_id?: string;
         } | null;
       }>;
-    }>(`/api/v1/attendance?dateFrom=${thirtyDaysAgo}&dateTo=${todayWib}&pageSize=100`),
+    }>(`/api/v1/attendance?dateFrom=${thirtyDaysAgo}&dateTo=${todayWib}&pageSize=500`),
     apiRequest<{
       reviewRequests: Array<{
         id: string;
@@ -729,19 +729,27 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
     };
   });
 
-  // Bangun 10 titik tren kehadiran harian terakhir dari data riil
+  // Bangun 10 titik tren kehadiran hari kerja terakhir dari data riil (lewati akhir pekan & hari libur)
+  const holidaySet = new Set(holidays.map((h) => h.date));
   const countByDate = new Map<string, number>();
   for (const d of attendanceDays) {
     if (d.effectiveInTime) {
       countByDate.set(d.date, (countByDate.get(d.date) ?? 0) + 1);
     }
   }
-  const trendPoints: AttendanceTrendPoint[] = Array.from({ length: 10 }, (_, idx) => {
-    const iso = addDaysIso(todayWib, idx - 9);
-    const [, m, d] = iso.split("-").map(Number);
-    const monthNames = ["", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const workingDates: string[] = [];
+  for (let back = 0; back < 31 && workingDates.length < 10; back++) {
+    const iso = addDaysIso(todayWib, -back);
+    const [y, m, d] = iso.split("-").map(Number);
+    const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Min, 6=Sab
+    if (dow === 0 || dow === 6 || holidaySet.has(iso)) continue;
+    workingDates.push(iso);
+  }
+  workingDates.reverse();
+  const trendPoints: AttendanceTrendPoint[] = workingDates.map((iso) => {
+    const [, , d] = iso.split("-").map(Number);
     return {
-      dayLabel: `${d} ${monthNames[m] ?? ""}`,
+      dayLabel: String(d),
       date: iso,
       present: countByDate.get(iso) ?? 0,
     };

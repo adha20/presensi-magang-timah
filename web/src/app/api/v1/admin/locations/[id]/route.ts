@@ -79,3 +79,53 @@ export async function PATCH(
 
   return apiSuccess({ location: updated });
 }
+
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireActor(request, { allowedRoles: ["admin"] });
+  if ("response" in auth) {
+    return auth.response;
+  }
+  const { id: locationId } = await context.params;
+  const db = getSupabaseAdmin();
+
+  const { data: existing } = await db
+    .from("locations")
+    .select("id, name")
+    .eq("id", locationId)
+    .maybeSingle();
+  if (!existing) {
+    return apiError(404, "LOCATION_NOT_FOUND", "Lokasi tidak ditemukan.");
+  }
+
+  const [{ count: ipCount }, { count: assignCount }] = await Promise.all([
+    db.from("internships").select("id", { count: "exact", head: true }).eq("base_location_id", locationId),
+    db.from("location_assignments").select("id", { count: "exact", head: true }).eq("location_id", locationId)
+  ]);
+
+  if ((ipCount ?? 0) > 0 || (assignCount ?? 0) > 0) {
+    return apiError(
+      409,
+      "LOCATION_IN_USE",
+      "Lokasi masih digunakan oleh penempatan peserta atau tugas lapangan. Pindahkan penempatan terlebih dahulu."
+    );
+  }
+
+  const { error } = await db.from("locations").delete().eq("id", locationId);
+  if (error) {
+    const status = error.code === "23503" ? 409 : 422;
+    return apiError(status, "LOCATION_DELETE_FAILED", error.message);
+  }
+
+  await writeAuditLog({
+    actorId: auth.actor.id,
+    action: "admin_location_deleted",
+    targetType: "location",
+    targetId: locationId,
+    metadataSafe: { name: existing.name }
+  });
+
+  return apiSuccess({ deletedId: locationId });
+}

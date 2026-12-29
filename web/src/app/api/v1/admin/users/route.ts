@@ -30,9 +30,6 @@ export async function GET(request: NextRequest) {
     .select("id, full_name, email, role, unit_id, intern_code, is_active, created_at")
     .order("created_at", { ascending: false });
 
-  if (actor.unitId) {
-    query = query.eq("unit_id", actor.unitId);
-  }
   if (roleFilter) {
     query = query.eq("role", roleFilter);
   }

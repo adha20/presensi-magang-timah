@@ -39,8 +39,6 @@ export async function GET(request: NextRequest) {
 
   if (actor.role === "mentor") {
     placementQuery = placementQuery.eq("mentor_id", actor.id);
-  } else if (actor.role === "admin" && actor.unitId) {
-    placementQuery = placementQuery.eq("unit_id", actor.unitId);
   }
 
   if (internIdFilter) {

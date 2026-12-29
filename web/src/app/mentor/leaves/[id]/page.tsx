@@ -67,8 +67,8 @@ export default function MentorLeaveDetailPage() {
     setDocOpen(true);
   };
 
-  const handleDecision = (decision: "approved" | "rejected", reason: string) => {
-    const res = decideLeaveRequest({
+  const handleDecision = async (decision: "approved" | "rejected", reason: string) => {
+    const res = await decideLeaveRequest({
       leaveId: leave.id,
       decision,
       reason,

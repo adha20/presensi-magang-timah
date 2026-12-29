@@ -34,7 +34,13 @@ export function AddInternModal({
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [unitId, setUnitId] = useState(db.units[0]?.id ?? "unit-non-erp");
+  const [unitId, setUnitId] = useState(db.units[0]?.id ?? "");
+
+  React.useEffect(() => {
+    if ((!unitId || !db.units.some((u) => u.id === unitId)) && db.units[0]) {
+      setUnitId(db.units[0].id);
+    }
+  }, [db.units, unitId]);
   const [internCode, setInternCode] = useState(
     `MG-${String(nextNum).padStart(3, "0")}`
   );
@@ -65,10 +71,10 @@ export function AddInternModal({
     setErrorMsg(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    const res = addIntern({
+    const res = await addIntern({
       fullName,
       email,
       unitId,

@@ -158,24 +158,35 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
     session?.user.role === role
       ? session.user
       : role === "admin"
-      ? db.users.find((u) => u.role === "admin")!
-      : db.users.find((u) => u.id === "usr-mentor-arif")!;
+      ? db.users.find((u) => u.role === "admin")
+      : db.users.find((u) => u.role === "mentor");
 
-  const userUnit = db.units.find((u) => u.id === displayUser.unitId);
+  const userUnit = displayUser
+    ? db.units.find((u) => u.id === displayUser.unitId)
+    : undefined;
 
   const isNavActive = (item: NavItem) => {
     if (item.exact) return pathname === item.href;
     return pathname === item.href || pathname.startsWith(`${item.href}/`);
   };
 
-  const handleConfirmLogout = () => {
-    logout();
+  const handleConfirmLogout = async () => {
+    await logout();
     setLogoutOpen(false);
     router.push("/login");
   };
 
-  // Biarkan render mulus bahkan sebelum localStorage terbaca (menghindari flicker)
-  if (!authReady) {
+  React.useEffect(() => {
+    if (!authReady) return;
+    if (!session) {
+      router.replace("/login");
+    } else if (session.user.role !== role) {
+      router.replace(session.user.role === "admin" ? "/admin" : "/mentor");
+    }
+  }, [authReady, session, role, router]);
+
+  // Biarkan render mulus bahkan sebelum sesi selesai diverifikasi (menghindari flicker)
+  if (!authReady || !session || session.user.role !== role) {
     return <div className="min-h-screen bg-app-bg" />;
   }
 
@@ -282,15 +293,15 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
         <div className="relative z-10 border-t border-sidebar-divider px-4 py-4">
           <div className="flex items-center gap-3">
             <UserAvatar
-              name={displayUser.fullName}
-              seed={displayUser.id}
+              name={displayUser?.fullName ?? (role === "admin" ? "Admin" : "Mentor")}
+              seed={displayUser?.id ?? role}
               className="border border-white/15"
             />
             {sidebarOpen && (
               <>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-semibold text-white">
-                    {displayUser.fullName}
+                    {displayUser?.fullName ?? (role === "admin" ? "Admin" : "Mentor")}
                   </p>
                   <p className="truncate text-[11px] text-text-on-dark-muted">
                     {role === "admin"

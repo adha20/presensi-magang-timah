@@ -82,11 +82,11 @@ export default function AdminLocationsPage() {
     setModalOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
     const isEdit = Boolean(editingId);
-    const res = saveLocation({
+    const res = await saveLocation({
       id: editingId,
       name,
       region,
@@ -107,10 +107,10 @@ export default function AdminLocationsPage() {
     });
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleteError(null);
-    const res = deleteLocation(deleteTarget.id);
+    const res = await deleteLocation(deleteTarget.id);
     if (!res.ok) {
       setDeleteError(res.message);
       return;

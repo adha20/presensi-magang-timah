@@ -3,7 +3,8 @@
 -- untuk ditempel langsung ke Supabase SQL Editor.
 --
 -- PRASYARAT: Jalankan 001_schema.sql, 002_rls.sql, dan 003_storage.sql dulu.
--- SIFAT    : Idempoten (aman dijalankan ulang tanpa duplikasi).
+-- SIFAT    : Idempoten & aman terhadap data lama (melewati baris yang bentrok
+--            email/intern_code/code agar bebas error 23505 & 23503).
 -- PASSWORD : Semua akun staff & peserta memakai kata sandi: password123
 -- ============================================================================
 
@@ -12,27 +13,54 @@ begin;
 create extension if not exists pgcrypto;
 
 -- ----------------------------------------------------------------------------
--- 1. UNITS (4 unit)
+-- 1. UNITS (4 unit — aman jika kode unit sudah ada dengan UUID berbeda)
 -- ----------------------------------------------------------------------------
+create temp table _seed_units (
+  seed_id uuid primary key,
+  code text not null,
+  name text not null
+) on commit drop;
+
+insert into _seed_units (seed_id, code, name) values
+  ('10000000-0000-0000-0000-000000000001', 'NERP', 'Non-ERP'),
+  ('10000000-0000-0000-0000-000000000002', 'KEU',  'Keuangan'),
+  ('10000000-0000-0000-0000-000000000003', 'EKS',  'Eksplorasi'),
+  ('10000000-0000-0000-0000-000000000004', 'HC',   'Human Capital');
+
 insert into public.units (id, code, name, count_approved_leave_in_denominator)
-values
-  ('10000000-0000-0000-0000-000000000001', 'NERP', 'Non-ERP', false),
-  ('10000000-0000-0000-0000-000000000002', 'KEU',  'Keuangan', false),
-  ('10000000-0000-0000-0000-000000000003', 'EKS',  'Eksplorasi', false),
-  ('10000000-0000-0000-0000-000000000004', 'HC',   'Human Capital', false)
-on conflict (id) do update
-set
-  code = excluded.code,
-  name = excluded.name;
+select su.seed_id, su.code, su.name, false
+from _seed_units su
+where not exists (
+  select 1 from public.units u where u.id = su.seed_id or u.code = su.code
+)
+on conflict do nothing;
+
+create temp table _unit_map (
+  seed_id uuid primary key,
+  actual_id uuid not null
+) on commit drop;
+
+insert into _unit_map (seed_id, actual_id)
+select
+  su.seed_id,
+  coalesce(
+    (select u.id from public.units u where u.id = su.seed_id limit 1),
+    (select u.id from public.units u where u.code = su.code limit 1)
+  ) as actual_id
+from _seed_units su;
 
 -- ----------------------------------------------------------------------------
 -- 2. LOCATIONS (3 lokasi aktif)
 -- ----------------------------------------------------------------------------
 insert into public.locations (id, unit_id, name, latitude, longitude, radius_meters, max_gps_accuracy_meters, is_active)
-values
-  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000004', 'Kantor Pusat',     -2.114520, 106.109410, 150, 50, true),
-  ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', 'Lokasi B',         -1.873210, 106.112840, 250, 50, true),
-  ('20000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000003', 'Gudang Logistik',  -2.129850, 106.125120, 120, 50, true)
+select v.id, um.actual_id, v.name, v.latitude, v.longitude, v.radius_meters, 50, true
+from (values
+  ('20000000-0000-0000-0000-000000000001'::uuid, '10000000-0000-0000-0000-000000000004'::uuid, 'Kantor Pusat',     -2.114520, 106.109410, 150),
+  ('20000000-0000-0000-0000-000000000002'::uuid, '10000000-0000-0000-0000-000000000001'::uuid, 'Lokasi B',         -1.873210, 106.112840, 250),
+  ('20000000-0000-0000-0000-000000000003'::uuid, '10000000-0000-0000-0000-000000000003'::uuid, 'Gudang Logistik',  -2.129850, 106.125120, 120)
+) as v(id, seed_unit_id, name, latitude, longitude, radius_meters)
+join _unit_map um on um.seed_id = v.seed_unit_id
+where um.actual_id is not null
 on conflict (id) do update
 set
   name = excluded.name,
@@ -46,20 +74,15 @@ set
 -- ----------------------------------------------------------------------------
 insert into public.schedules (unit_id, day_of_week, is_working_day, check_in_time, check_out_time, late_tolerance_minutes)
 select
-  u.id,
+  um.actual_id,
   d.dow,
   case when d.dow between 1 and 5 then true else false end,
   case when d.dow = 5 then time '08:00:00' else time '07:30:00' end,
   case when d.dow = 5 then time '17:00:00' else time '16:30:00' end,
   30
-from public.units u
+from _unit_map um
 cross join (values (1),(2),(3),(4),(5),(6),(7)) as d(dow)
-where u.id in (
-  '10000000-0000-0000-0000-000000000001',
-  '10000000-0000-0000-0000-000000000002',
-  '10000000-0000-0000-0000-000000000003',
-  '10000000-0000-0000-0000-000000000004'
-)
+where um.actual_id is not null
 on conflict (unit_id, day_of_week) do update
 set
   is_working_day = excluded.is_working_day,
@@ -71,31 +94,28 @@ set
 -- 4. HOLIDAYS (25 Desember 2026 — Hari Raya Natal)
 -- ----------------------------------------------------------------------------
 insert into public.holidays (unit_id, holiday_date, description)
-select u.id, date '2026-12-25', 'Hari Raya Natal'
-from public.units u
-where u.id in (
-  '10000000-0000-0000-0000-000000000001',
-  '10000000-0000-0000-0000-000000000002',
-  '10000000-0000-0000-0000-000000000003',
-  '10000000-0000-0000-0000-000000000004'
-)
+select um.actual_id, date '2026-12-25', 'Hari Raya Natal'
+from _unit_map um
+where um.actual_id is not null
 on conflict (unit_id, holiday_date) do update
 set description = excluded.description;
 
 -- ----------------------------------------------------------------------------
 -- 5. AUTH USERS, IDENTITIES & PROFILES (1 Admin, 4 Mentor, 26 Peserta)
 --    Semua kata sandi simulasi: password123
+--    Catatan: Jika email atau intern_code sudah ada di DB dengan UUID berbeda,
+--    baris tersebut dilewati agar tidak menghapus data lama & bebas error 23505.
 -- ----------------------------------------------------------------------------
 create temp table _seed_users (
   id uuid primary key,
   full_name text not null,
   email text not null,
   role text not null,
-  unit_id uuid not null,
+  seed_unit_id uuid not null,
   intern_code text
 ) on commit drop;
 
-insert into _seed_users (id, full_name, email, role, unit_id, intern_code) values
+insert into _seed_users (id, full_name, email, role, seed_unit_id, intern_code) values
   -- Staff (Admin & Mentor)
   ('30000000-0000-0000-0000-000000000001', 'Dina Lestari',    'dina.lestari@timah.example', 'admin',  '10000000-0000-0000-0000-000000000004', null),
   ('30000000-0000-0000-0000-000000000002', 'Arif Pratama',    'arif@timah.example',         'mentor', '10000000-0000-0000-0000-000000000001', null),
@@ -137,7 +157,7 @@ insert into _seed_users (id, full_name, email, role, unit_id, intern_code) value
   ('31000000-0000-0000-0000-000000000002', 'Reza Fauzan',     'reza.fauzan@magang.example',     'intern', '10000000-0000-0000-0000-000000000004', 'MG-002'),
   ('31000000-0000-0000-0000-000000000001', 'Tiara Anggraini', 'tiara.anggraini@magang.example', 'intern', '10000000-0000-0000-0000-000000000004', 'MG-001');
 
--- Insert ke auth.users agar seluruh akun dapat login via Supabase Auth
+-- Insert ke auth.users hanya jika id, email, dan intern_code belum dipakai akun lain
 insert into auth.users (
   instance_id,
   id,
@@ -172,9 +192,17 @@ select
   '',
   ''
 from _seed_users su
+where not exists (
+    select 1 from auth.users au where au.id = su.id or lower(au.email) = lower(su.email)
+  )
+  and not exists (
+    select 1 from public.profiles p
+    where lower(p.email) = lower(su.email)
+       or (su.intern_code is not null and p.intern_code = su.intern_code)
+  )
 on conflict (id) do nothing;
 
--- Insert ke auth.identities (wajib di Supabase Auth agar login email/password berjalan)
+-- Insert ke auth.identities untuk user yang berhasil ada di auth.users
 insert into auth.identities (
   id,
   user_id,
@@ -195,12 +223,21 @@ select
   now(),
   now()
 from _seed_users su
+where exists (select 1 from auth.users au where au.id = su.id)
 on conflict do nothing;
 
--- Insert ke public.profiles
+-- Insert ke public.profiles (skip jika email / intern_code sudah dipakai UUID lain)
 insert into public.profiles (id, full_name, email, role, unit_id, intern_code, is_active)
-select su.id, su.full_name, su.email, su.role, su.unit_id, su.intern_code, true
+select su.id, su.full_name, su.email, su.role, um.actual_id, su.intern_code, true
 from _seed_users su
+join _unit_map um on um.seed_id = su.seed_unit_id
+where exists (select 1 from auth.users au where au.id = su.id)
+  and not exists (
+    select 1 from public.profiles p
+    where p.id <> su.id
+      and (lower(p.email) = lower(su.email)
+           or (su.intern_code is not null and p.intern_code = su.intern_code))
+  )
 on conflict (id) do update
 set
   full_name = excluded.full_name,
@@ -211,43 +248,55 @@ set
   is_active = excluded.is_active;
 
 -- ----------------------------------------------------------------------------
--- 6. INTERNSHIPS (26 penempatan aktif: 1–31 Des 2026)
+-- 6. INTERNSHIPS (hanya untuk profil peserta & mentor yang ada, bebas overlap)
 -- ----------------------------------------------------------------------------
 insert into public.internships (id, intern_id, mentor_id, unit_id, base_location_id, start_date, end_date)
-values
+select v.id, v.intern_id, v.mentor_id, um.actual_id, v.base_location_id, v.start_date, v.end_date
+from (values
   -- Non-ERP (Arif Pratama)
-  ('40000000-0000-0000-0000-000000000026', '31000000-0000-0000-0000-000000000026', '30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000025', '31000000-0000-0000-0000-000000000025', '30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000024', '31000000-0000-0000-0000-000000000024', '30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000023', '31000000-0000-0000-0000-000000000023', '30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000022', '31000000-0000-0000-0000-000000000022', '30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000021', '31000000-0000-0000-0000-000000000021', '30000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000026'::uuid, '31000000-0000-0000-0000-000000000026'::uuid, '30000000-0000-0000-0000-000000000002'::uuid, '10000000-0000-0000-0000-000000000001'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000025'::uuid, '31000000-0000-0000-0000-000000000025'::uuid, '30000000-0000-0000-0000-000000000002'::uuid, '10000000-0000-0000-0000-000000000001'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000024'::uuid, '31000000-0000-0000-0000-000000000024'::uuid, '30000000-0000-0000-0000-000000000002'::uuid, '10000000-0000-0000-0000-000000000001'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000023'::uuid, '31000000-0000-0000-0000-000000000023'::uuid, '30000000-0000-0000-0000-000000000002'::uuid, '10000000-0000-0000-0000-000000000001'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000022'::uuid, '31000000-0000-0000-0000-000000000022'::uuid, '30000000-0000-0000-0000-000000000002'::uuid, '10000000-0000-0000-0000-000000000001'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000021'::uuid, '31000000-0000-0000-0000-000000000021'::uuid, '30000000-0000-0000-0000-000000000002'::uuid, '10000000-0000-0000-0000-000000000001'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
 
   -- Keuangan (Ratih Wulandari)
-  ('40000000-0000-0000-0000-000000000020', '31000000-0000-0000-0000-000000000020', '30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000018', '31000000-0000-0000-0000-000000000018', '30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000017', '31000000-0000-0000-0000-000000000017', '30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000016', '31000000-0000-0000-0000-000000000016', '30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000015', '31000000-0000-0000-0000-000000000015', '30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000014', '31000000-0000-0000-0000-000000000014', '30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000013', '31000000-0000-0000-0000-000000000013', '30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000012', '31000000-0000-0000-0000-000000000012', '30000000-0000-0000-0000-000000000003', '10000000-0000-0000-0000-000000000002', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000020'::uuid, '31000000-0000-0000-0000-000000000020'::uuid, '30000000-0000-0000-0000-000000000003'::uuid, '10000000-0000-0000-0000-000000000002'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000018'::uuid, '31000000-0000-0000-0000-000000000018'::uuid, '30000000-0000-0000-0000-000000000003'::uuid, '10000000-0000-0000-0000-000000000002'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000017'::uuid, '31000000-0000-0000-0000-000000000017'::uuid, '30000000-0000-0000-0000-000000000003'::uuid, '10000000-0000-0000-0000-000000000002'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000016'::uuid, '31000000-0000-0000-0000-000000000016'::uuid, '30000000-0000-0000-0000-000000000003'::uuid, '10000000-0000-0000-0000-000000000002'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000015'::uuid, '31000000-0000-0000-0000-000000000015'::uuid, '30000000-0000-0000-0000-000000000003'::uuid, '10000000-0000-0000-0000-000000000002'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000014'::uuid, '31000000-0000-0000-0000-000000000014'::uuid, '30000000-0000-0000-0000-000000000003'::uuid, '10000000-0000-0000-0000-000000000002'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000013'::uuid, '31000000-0000-0000-0000-000000000013'::uuid, '30000000-0000-0000-0000-000000000003'::uuid, '10000000-0000-0000-0000-000000000002'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000012'::uuid, '31000000-0000-0000-0000-000000000012'::uuid, '30000000-0000-0000-0000-000000000003'::uuid, '10000000-0000-0000-0000-000000000002'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
 
   -- Eksplorasi (Bima Aditya)
-  ('40000000-0000-0000-0000-000000000019', '31000000-0000-0000-0000-000000000019', '30000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000002', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000011', '31000000-0000-0000-0000-000000000011', '30000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000003', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000010', '31000000-0000-0000-0000-000000000010', '30000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000003', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000009', '31000000-0000-0000-0000-000000000009', '30000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000002', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000008', '31000000-0000-0000-0000-000000000008', '30000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000002', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000007', '31000000-0000-0000-0000-000000000007', '30000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000003', '20000000-0000-0000-0000-000000000003', '2026-12-01', '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000019'::uuid, '31000000-0000-0000-0000-000000000019'::uuid, '30000000-0000-0000-0000-000000000004'::uuid, '10000000-0000-0000-0000-000000000003'::uuid, '20000000-0000-0000-0000-000000000002'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000011'::uuid, '31000000-0000-0000-0000-000000000011'::uuid, '30000000-0000-0000-0000-000000000004'::uuid, '10000000-0000-0000-0000-000000000003'::uuid, '20000000-0000-0000-0000-000000000003'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000010'::uuid, '31000000-0000-0000-0000-000000000010'::uuid, '30000000-0000-0000-0000-000000000004'::uuid, '10000000-0000-0000-0000-000000000003'::uuid, '20000000-0000-0000-0000-000000000003'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000009'::uuid, '31000000-0000-0000-0000-000000000009'::uuid, '30000000-0000-0000-0000-000000000004'::uuid, '10000000-0000-0000-0000-000000000003'::uuid, '20000000-0000-0000-0000-000000000002'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000008'::uuid, '31000000-0000-0000-0000-000000000008'::uuid, '30000000-0000-0000-0000-000000000004'::uuid, '10000000-0000-0000-0000-000000000003'::uuid, '20000000-0000-0000-0000-000000000002'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000007'::uuid, '31000000-0000-0000-0000-000000000007'::uuid, '30000000-0000-0000-0000-000000000004'::uuid, '10000000-0000-0000-0000-000000000003'::uuid, '20000000-0000-0000-0000-000000000003'::uuid, date '2026-12-01', date '2026-12-31'),
 
   -- Human Capital (Rizki Saputra)
-  ('40000000-0000-0000-0000-000000000006', '31000000-0000-0000-0000-000000000006', '30000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000005', '31000000-0000-0000-0000-000000000005', '30000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000004', '31000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000003', '31000000-0000-0000-0000-000000000003', '30000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000002', '31000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31'),
-  ('40000000-0000-0000-0000-000000000001', '31000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000005', '10000000-0000-0000-0000-000000000004', '20000000-0000-0000-0000-000000000001', '2026-12-01', '2026-12-31')
+  ('40000000-0000-0000-0000-000000000006'::uuid, '31000000-0000-0000-0000-000000000006'::uuid, '30000000-0000-0000-0000-000000000005'::uuid, '10000000-0000-0000-0000-000000000004'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000005'::uuid, '31000000-0000-0000-0000-000000000005'::uuid, '30000000-0000-0000-0000-000000000005'::uuid, '10000000-0000-0000-0000-000000000004'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000004'::uuid, '31000000-0000-0000-0000-000000000004'::uuid, '30000000-0000-0000-0000-000000000005'::uuid, '10000000-0000-0000-0000-000000000004'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000003'::uuid, '31000000-0000-0000-0000-000000000003'::uuid, '30000000-0000-0000-0000-000000000005'::uuid, '10000000-0000-0000-0000-000000000004'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000002'::uuid, '31000000-0000-0000-0000-000000000002'::uuid, '30000000-0000-0000-0000-000000000005'::uuid, '10000000-0000-0000-0000-000000000004'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31'),
+  ('40000000-0000-0000-0000-000000000001'::uuid, '31000000-0000-0000-0000-000000000001'::uuid, '30000000-0000-0000-0000-000000000005'::uuid, '10000000-0000-0000-0000-000000000004'::uuid, '20000000-0000-0000-0000-000000000001'::uuid, date '2026-12-01', date '2026-12-31')
+) as v(id, intern_id, mentor_id, seed_unit_id, base_location_id, start_date, end_date)
+join _unit_map um on um.seed_id = v.seed_unit_id
+where exists (select 1 from public.profiles p where p.id = v.intern_id)
+  and exists (select 1 from public.profiles m where m.id = v.mentor_id)
+  and exists (select 1 from public.locations l where l.id = v.base_location_id)
+  and not exists (
+    select 1 from public.internships i
+    where i.intern_id = v.intern_id
+      and i.id <> v.id
+      and daterange(i.start_date, i.end_date, '[]') && daterange(v.start_date, v.end_date, '[]')
+  )
 on conflict (id) do update
 set
   mentor_id = excluded.mentor_id,
@@ -260,40 +309,64 @@ set
 -- 7. LOCATION ASSIGNMENTS (Tugas lapangan Nara Putri 22–23 Des 2026)
 -- ----------------------------------------------------------------------------
 insert into public.location_assignments (id, internship_id, location_id, start_date, end_date)
-values (
-  '50000000-0000-0000-0000-000000000001',
-  '40000000-0000-0000-0000-000000000026',
-  '20000000-0000-0000-0000-000000000002',
-  '2026-12-22',
-  '2026-12-23'
-)
+select v.id, v.internship_id, v.location_id, v.start_date, v.end_date
+from (values (
+  '50000000-0000-0000-0000-000000000001'::uuid,
+  '40000000-0000-0000-0000-000000000026'::uuid,
+  '20000000-0000-0000-0000-000000000002'::uuid,
+  date '2026-12-22',
+  date '2026-12-23'
+)) as v(id, internship_id, location_id, start_date, end_date)
+where exists (
+    select 1 from public.internships i
+    where i.id = v.internship_id
+      and v.start_date >= i.start_date
+      and v.end_date <= i.end_date
+  )
+  and exists (select 1 from public.locations l where l.id = v.location_id)
+  and not exists (
+    select 1 from public.location_assignments la
+    where la.internship_id = v.internship_id
+      and la.id <> v.id
+      and daterange(la.start_date, la.end_date, '[]') && daterange(v.start_date, v.end_date, '[]')
+  )
 on conflict (id) do nothing;
 
 -- ----------------------------------------------------------------------------
 -- 8. EVIDENCE PLACEHOLDERS (untuk foto presensi & lampiran izin/sakit)
 -- ----------------------------------------------------------------------------
 insert into public.evidence (id, owner_id, kind, storage_bucket, storage_key, mime_type, file_size_bytes, sha256)
-values
-  ('60000000-0000-0000-0000-000000000001', '31000000-0000-0000-0000-000000000026', 'attendance_out',   'attendance-evidence', 'seed/mg-026-2026-12-23-out.jpg', 'image/jpeg',      184320, repeat('a', 64)),
-  ('60000000-0000-0000-0000-000000000002', '31000000-0000-0000-0000-000000000025', 'attendance_in',    'attendance-evidence', 'seed/mg-025-2026-12-23-in.jpg',  'image/jpeg',      162400, repeat('b', 64)),
-  ('60000000-0000-0000-0000-000000000003', '31000000-0000-0000-0000-000000000024', 'leave_attachment', 'attendance-evidence', 'seed/mg-024-surat-sakit.pdf',    'application/pdf', 120500, repeat('c', 64)),
-  ('60000000-0000-0000-0000-000000000004', '31000000-0000-0000-0000-000000000020', 'leave_attachment', 'attendance-evidence', 'seed/mg-020-surat-dokter.pdf',   'application/pdf', 115200, repeat('d', 64)),
-  ('60000000-0000-0000-0000-000000000005', '31000000-0000-0000-0000-000000000015', 'leave_attachment', 'attendance-evidence', 'seed/mg-015-surat-kampus.pdf',   'application/pdf', 108900, repeat('e', 64))
+select v.id, v.owner_id, v.kind, v.storage_bucket, v.storage_key, v.mime_type, v.file_size_bytes, v.sha256
+from (values
+  ('60000000-0000-0000-0000-000000000001'::uuid, '31000000-0000-0000-0000-000000000026'::uuid, 'attendance_out',   'attendance-evidence', 'seed/mg-026-2026-12-23-out.jpg', 'image/jpeg',      184320, repeat('a', 64)),
+  ('60000000-0000-0000-0000-000000000002'::uuid, '31000000-0000-0000-0000-000000000025'::uuid, 'attendance_in',    'attendance-evidence', 'seed/mg-025-2026-12-23-in.jpg',  'image/jpeg',      162400, repeat('b', 64)),
+  ('60000000-0000-0000-0000-000000000003'::uuid, '31000000-0000-0000-0000-000000000024'::uuid, 'leave_attachment', 'attendance-evidence', 'seed/mg-024-surat-sakit.pdf',    'application/pdf', 120500, repeat('c', 64)),
+  ('60000000-0000-0000-0000-000000000004'::uuid, '31000000-0000-0000-0000-000000000020'::uuid, 'leave_attachment', 'attendance-evidence', 'seed/mg-020-surat-dokter.pdf',   'application/pdf', 115200, repeat('d', 64)),
+  ('60000000-0000-0000-0000-000000000005'::uuid, '31000000-0000-0000-0000-000000000015'::uuid, 'leave_attachment', 'attendance-evidence', 'seed/mg-015-surat-kampus.pdf',   'application/pdf', 108900, repeat('e', 64))
+) as v(id, owner_id, kind, storage_bucket, storage_key, mime_type, file_size_bytes, sha256)
+where exists (select 1 from public.profiles p where p.id = v.owner_id)
+  and not exists (
+    select 1 from public.evidence e
+    where e.storage_key = v.storage_key and e.id <> v.id
+  )
 on conflict (id) do nothing;
 
 -- ----------------------------------------------------------------------------
--- 9. ATTENDANCE DAYS & EVENTS (Tanggal 2026-12-23 + riwayat 22, 21, 18 Des 2026)
---    Menghasilkan data presensi yang konsisten dengan web/src/data/mock-db.ts
+-- 9. ATTENDANCE DAYS & EVENTS (Hari ini 2026-12-29 + riwayat 23, 22, 21, 18 Des 2026)
+--    Hanya memproses internship seed (40000000-0000-0000-0000-...) agar aman
+--    dari format intern_code lama di luar seed ini.
 -- ----------------------------------------------------------------------------
 do $$
 declare
   v_ip record;
   v_date date;
-  v_dates date[] := array[date '2026-12-23', date '2026-12-22', date '2026-12-21', date '2026-12-18'];
+  v_dates date[] := array[date '2026-12-29', date '2026-12-23', date '2026-12-22', date '2026-12-21', date '2026-12-18'];
   v_loc record;
   v_day_id uuid;
   v_in_evt_id uuid;
   v_out_evt_id uuid;
+  v_in_evidence_id uuid;
+  v_out_evidence_id uuid;
   v_in_time time;
   v_out_time time;
   v_sch_in time;
@@ -313,7 +386,8 @@ begin
       select i.id as ip_id, i.intern_id, i.base_location_id, p.intern_code
       from public.internships i
       join public.profiles p on p.id = i.intern_id
-      where p.intern_code like 'MG-%'
+      where i.id::text like '40000000-0000-0000-0000-%'
+        and p.intern_code ~ '^MG-[0-9]+$'
       order by p.intern_code desc
     loop
       v_code_num := substring(v_ip.intern_code from 4)::int;
@@ -330,7 +404,11 @@ begin
         select * into v_loc from public.locations where id = v_ip.base_location_id;
       end if;
 
-      if v_date = date '2026-12-23' then
+      if v_loc.id is null then
+        continue;
+      end if;
+
+      if v_date in (date '2026-12-29', date '2026-12-23') then
         if v_code_num = 26 then
           v_in_time := time '07:58:00'; v_out_time := time '16:06:00'; v_status := 'menunggu_tinjauan';
         elsif v_code_num = 25 then
@@ -407,6 +485,13 @@ begin
           || lpad(v_code_num::text, 12, '0')
         )::uuid;
 
+        v_in_evidence_id := case
+          when v_date = date '2026-12-23' and v_code_num = 25
+            and exists (select 1 from public.evidence where id = '60000000-0000-0000-0000-000000000002')
+          then '60000000-0000-0000-0000-000000000002'::uuid
+          else null
+        end;
+
         insert into public.attendance_events (
           id, attendance_day_id, event_type, server_time_utc, source,
           accuracy_m, distance_m, is_mock_gps, validation_status, evidence_id
@@ -416,11 +501,13 @@ begin
           case when v_is_corrected then 'correction' else 'regular' end,
           12, 35, false,
           case when v_date = date '2026-12-23' and v_code_num = 25 then 'pending_review' else 'approved' end,
-          case when v_date = date '2026-12-23' and v_code_num = 25 then '60000000-0000-0000-0000-000000000002'::uuid else null end
+          v_in_evidence_id
         )
         on conflict (id) do nothing;
 
-        update public.attendance_days set effective_in_event_id = v_in_evt_id where id = v_day_id;
+        if exists (select 1 from public.attendance_events where id = v_in_evt_id) then
+          update public.attendance_days set effective_in_event_id = v_in_evt_id where id = v_day_id;
+        end if;
       end if;
 
       -- Event pulang
@@ -431,6 +518,13 @@ begin
           || '-'
           || lpad(v_code_num::text, 12, '0')
         )::uuid;
+
+        v_out_evidence_id := case
+          when v_date = date '2026-12-23' and v_code_num = 26
+            and exists (select 1 from public.evidence where id = '60000000-0000-0000-0000-000000000001')
+          then '60000000-0000-0000-0000-000000000001'::uuid
+          else null
+        end;
 
         insert into public.attendance_events (
           id, attendance_day_id, event_type, server_time_utc, source,
@@ -443,11 +537,13 @@ begin
           case when v_date = date '2026-12-23' and v_code_num = 26 then 238 else 42 end,
           false,
           case when v_date = date '2026-12-23' and v_code_num = 26 then 'pending_review' else 'approved' end,
-          case when v_date = date '2026-12-23' and v_code_num = 26 then '60000000-0000-0000-0000-000000000001'::uuid else null end
+          v_out_evidence_id
         )
         on conflict (id) do nothing;
 
-        update public.attendance_days set effective_out_event_id = v_out_evt_id where id = v_day_id;
+        if exists (select 1 from public.attendance_events where id = v_out_evt_id) then
+          update public.attendance_days set effective_out_event_id = v_out_evt_id where id = v_day_id;
+        end if;
       end if;
 
       v_idx := v_idx + 1;
@@ -459,39 +555,42 @@ end $$;
 -- 10. DAILY LOGS (4 jurnal) & LOG COMMENTS (1 komentar mentor)
 -- ----------------------------------------------------------------------------
 insert into public.daily_logs (id, attendance_day_id, progress_summary, obstacles, next_plan, created_at)
-values
+select v.id, v.attendance_day_id, v.progress_summary, v.obstacles, v.next_plan, v.created_at
+from (values
   (
-    '90000000-0000-0000-0000-000000000026',
-    '70000000-0000-0000-0017-000000000026',
+    '90000000-0000-0000-0000-000000000026'::uuid,
+    '70000000-0000-0000-0017-000000000026'::uuid,
     'Menguji presensi di Lokasi B dan membandingkan hasil GPS dengan radius lokasi yang ditugaskan. Mendokumentasikan tiga sampel pengukuran di area terbuka dan area tertutup.',
     'Sinyal GPS kurang stabil di area tertutup dekat bangunan gudang.',
     'Uji ulang di area terbuka dan catat perbedaannya dalam tabel evaluasi.',
     (timestamp '2026-12-23 15:21:00' at time zone 'Asia/Jakarta')
   ),
   (
-    '90000000-0000-0000-0000-000000000025',
-    '70000000-0000-0000-0017-000000000025',
+    '90000000-0000-0000-0000-000000000025'::uuid,
+    '70000000-0000-0000-0017-000000000025'::uuid,
     'Menyempurnakan validasi input email dan nomor peserta pada modul pengelolaan akun serta melakukan pengujian skenario konflik email ganda.',
     'Belum ada kendala berarti.',
     'Melanjutkan pengujian antarmuka responsif di resolusi desktop 1280px.',
     (timestamp '2026-12-23 15:40:00' at time zone 'Asia/Jakarta')
   ),
   (
-    '90000000-0000-0000-0000-000000000023',
-    '70000000-0000-0000-0017-000000000023',
+    '90000000-0000-0000-0000-000000000023'::uuid,
+    '70000000-0000-0000-0017-000000000023'::uuid,
     'Memetakan skema data presensi harian ke format laporan XLSX sesuai urutan kolom yang disepakati beserta sanitasi karakter rumus.',
     'Perlu konfirmasi penulisan status izin/sakit pada kolom terpisah.',
     'Menyiapkan data simulasi 30 hari kerja untuk uji performa tabel.',
     (timestamp '2026-12-23 15:05:00' at time zone 'Asia/Jakarta')
   ),
   (
-    '90000000-0000-0000-0000-000000000021',
-    '70000000-0000-0000-0017-000000000021',
+    '90000000-0000-0000-0000-000000000021'::uuid,
+    '70000000-0000-0000-0017-000000000021'::uuid,
     'Menyusun ringkasan mingguan kehadiran peserta unit Non-ERP dan memeriksa konsistensi perhitungan menit keterlambatan.',
     'Tidak ada kendala.',
     'Membantu penyusunan skenario uji penerimaan untuk demo.',
     (timestamp '2026-12-23 15:36:00' at time zone 'Asia/Jakarta')
   )
+) as v(id, attendance_day_id, progress_summary, obstacles, next_plan, created_at)
+where exists (select 1 from public.attendance_days d where d.id = v.attendance_day_id)
 on conflict (attendance_day_id) do update
 set
   progress_summary = excluded.progress_summary,
@@ -499,13 +598,16 @@ set
   next_plan = excluded.next_plan;
 
 insert into public.log_comments (id, daily_log_id, mentor_id, comment_text, created_at)
-values (
-  '91000000-0000-0000-0000-000000000001',
-  '90000000-0000-0000-0000-000000000025',
-  '30000000-0000-0000-0000-000000000002',
+select v.id, v.daily_log_id, v.mentor_id, v.comment_text, v.created_at
+from (values (
+  '91000000-0000-0000-0000-000000000001'::uuid,
+  '90000000-0000-0000-0000-000000000025'::uuid,
+  '30000000-0000-0000-0000-000000000002'::uuid,
   'Bagus, pastikan pesan kesalahan tidak membocorkan informasi akun lain.',
   (timestamp '2026-12-23 15:55:00' at time zone 'Asia/Jakarta')
-)
+)) as v(id, daily_log_id, mentor_id, comment_text, created_at)
+where exists (select 1 from public.daily_logs dl where dl.id = v.daily_log_id)
+  and exists (select 1 from public.profiles p where p.id = v.mentor_id)
 on conflict (id) do nothing;
 
 -- ----------------------------------------------------------------------------
@@ -515,12 +617,27 @@ insert into public.review_requests (
   id, attendance_day_id, internship_id, attendance_event_id,
   request_type, original_time_utc, proposed_time_utc,
   reason_category, reason_note, status, version, created_at
-) values
+)
+select
+  v.id,
+  v.attendance_day_id,
+  v.internship_id,
+  case when exists (select 1 from public.attendance_events e where e.id = v.attendance_event_id)
+       then v.attendance_event_id else null end,
+  v.request_type,
+  v.original_time_utc,
+  v.proposed_time_utc,
+  v.reason_category,
+  v.reason_note,
+  v.status,
+  v.version,
+  v.created_at
+from (values
   (
-    'a0000000-0000-0000-0000-000000000001',
-    '70000000-0000-0000-0017-000000000026',
-    '40000000-0000-0000-0000-000000000026',
-    '82000000-0000-0000-0017-000000000026',
+    'a0000000-0000-0000-0000-000000000001'::uuid,
+    '70000000-0000-0000-0017-000000000026'::uuid,
+    '40000000-0000-0000-0000-000000000026'::uuid,
+    '82000000-0000-0000-0017-000000000026'::uuid,
     'out',
     (timestamp '2026-12-23 16:06:00' at time zone 'Asia/Jakarta'),
     (timestamp '2026-12-23 16:06:00' at time zone 'Asia/Jakarta'),
@@ -531,10 +648,10 @@ insert into public.review_requests (
     (timestamp '2026-12-23 16:06:00' at time zone 'Asia/Jakarta')
   ),
   (
-    'a0000000-0000-0000-0000-000000000002',
-    '70000000-0000-0000-0017-000000000025',
-    '40000000-0000-0000-0000-000000000025',
-    '81000000-0000-0000-0017-000000000025',
+    'a0000000-0000-0000-0000-000000000002'::uuid,
+    '70000000-0000-0000-0017-000000000025'::uuid,
+    '40000000-0000-0000-0000-000000000025'::uuid,
+    '81000000-0000-0000-0017-000000000025'::uuid,
     'in',
     (timestamp '2026-12-23 08:20:00' at time zone 'Asia/Jakarta'),
     (timestamp '2026-12-23 07:55:00' at time zone 'Asia/Jakarta'),
@@ -543,6 +660,16 @@ insert into public.review_requests (
     'pending',
     1,
     (timestamp '2026-12-23 14:20:00' at time zone 'Asia/Jakarta')
+  )
+) as v(id, attendance_day_id, internship_id, attendance_event_id, request_type, original_time_utc, proposed_time_utc, reason_category, reason_note, status, version, created_at)
+where exists (select 1 from public.attendance_days d where d.id = v.attendance_day_id)
+  and exists (select 1 from public.internships i where i.id = v.internship_id)
+  and not exists (
+    select 1 from public.review_requests rr
+    where rr.attendance_day_id = v.attendance_day_id
+      and rr.request_type = v.request_type
+      and rr.status = 'pending'
+      and rr.id <> v.id
   )
 on conflict (id) do nothing;
 
@@ -553,66 +680,94 @@ insert into public.leave_requests (
   id, internship_id, leave_type, start_date, end_date,
   reason, attachment_evidence_id, status, version,
   reviewer_id, decision_reason, decided_at, created_at
-) values
+)
+select
+  v.id, v.internship_id, v.leave_type, v.start_date, v.end_date,
+  v.reason, v.attachment_evidence_id, v.status, v.version,
+  v.reviewer_id, v.decision_reason, v.decided_at, v.created_at
+from (values
   (
-    'b0000000-0000-0000-0000-000000000001',
-    '40000000-0000-0000-0000-000000000024',
+    'b0000000-0000-0000-0000-000000000001'::uuid,
+    '40000000-0000-0000-0000-000000000024'::uuid,
     'sakit',
     date '2026-12-23',
     date '2026-12-23',
     'Saya sedang sakit dan beristirahat hari ini sesuai anjuran dokter. Surat keterangan saya lampirkan untuk diperiksa.',
-    '60000000-0000-0000-0000-000000000003',
+    '60000000-0000-0000-0000-000000000003'::uuid,
     'pending',
     1,
-    null,
-    null,
-    null,
+    null::uuid,
+    null::text,
+    null::timestamptz,
     (timestamp '2026-12-23 07:36:00' at time zone 'Asia/Jakarta')
   ),
   (
-    'b0000000-0000-0000-0000-000000000002',
-    '40000000-0000-0000-0000-000000000020',
+    'b0000000-0000-0000-0000-000000000002'::uuid,
+    '40000000-0000-0000-0000-000000000020'::uuid,
     'sakit',
     date '2026-12-23',
     date '2026-12-23',
     'Demam tinggi dan perlu istirahat di rumah.',
-    '60000000-0000-0000-0000-000000000004',
+    '60000000-0000-0000-0000-000000000004'::uuid,
     'approved',
     2,
-    '30000000-0000-0000-0000-000000000003',
+    '30000000-0000-0000-0000-000000000003'::uuid,
     'Surat dokter terverifikasi, semoga lekas sembuh.',
     (timestamp '2026-12-23 13:52:00' at time zone 'Asia/Jakarta'),
     (timestamp '2026-12-23 07:20:00' at time zone 'Asia/Jakarta')
   ),
   (
-    'b0000000-0000-0000-0000-000000000003',
-    '40000000-0000-0000-0000-000000000015',
+    'b0000000-0000-0000-0000-000000000003'::uuid,
+    '40000000-0000-0000-0000-000000000015'::uuid,
     'izin',
     date '2026-12-23',
     date '2026-12-23',
     'Mengikuti jadwal bimbingan skripsi di kampus.',
-    '60000000-0000-0000-0000-000000000005',
+    '60000000-0000-0000-0000-000000000005'::uuid,
     'approved',
     2,
-    '30000000-0000-0000-0000-000000000003',
+    '30000000-0000-0000-0000-000000000003'::uuid,
     'Disetujui sesuai surat pengantar kampus.',
     (timestamp '2026-12-22 16:40:00' at time zone 'Asia/Jakarta'),
     (timestamp '2026-12-23 07:15:00' at time zone 'Asia/Jakarta')
   )
+) as v(id, internship_id, leave_type, start_date, end_date, reason, attachment_evidence_id, status, version, reviewer_id, decision_reason, decided_at, created_at)
+where exists (select 1 from public.internships i where i.id = v.internship_id)
+  and exists (select 1 from public.evidence e where e.id = v.attachment_evidence_id)
+  and (v.reviewer_id is null or exists (select 1 from public.profiles p where p.id = v.reviewer_id))
 on conflict (id) do nothing;
 
 -- ----------------------------------------------------------------------------
 -- 13. AUDIT LOGS (6 catatan awal append-only)
 -- ----------------------------------------------------------------------------
 insert into public.audit_logs (id, actor_id, action, target_type, target_id, metadata_safe, created_at)
-values
-  ('c0000000-0000-0000-0000-000000000001', '30000000-0000-0000-0000-000000000002', 'Akses bukti',     'evidence',   '60000000-0000-0000-0000-000000000001', '{"label":"Foto presensi pulang · MG-026"}'::jsonb, (timestamp '2026-12-23 16:11:00' at time zone 'Asia/Jakarta')),
-  ('c0000000-0000-0000-0000-000000000002', '30000000-0000-0000-0000-000000000001', 'Unduh rekap',     'report',     '2026-12-22',                           '{"label":"Rekap 22 Desember · 26 baris"}'::jsonb, (timestamp '2026-12-23 15:27:00' at time zone 'Asia/Jakarta')),
-  ('c0000000-0000-0000-0000-000000000003', '30000000-0000-0000-0000-000000000003', 'Persetujuan',     'leave',      'b0000000-0000-0000-0000-000000000002', '{"label":"Pengajuan sakit · MG-020"}'::jsonb,     (timestamp '2026-12-23 13:52:00' at time zone 'Asia/Jakarta')),
-  ('c0000000-0000-0000-0000-000000000004', '30000000-0000-0000-0000-000000000002', 'Komentar jurnal', 'daily_log',  '90000000-0000-0000-0000-000000000023', '{"label":"Jurnal 22 Desember · MG-023"}'::jsonb,  (timestamp '2026-12-23 11:09:00' at time zone 'Asia/Jakarta')),
-  ('c0000000-0000-0000-0000-000000000005', '30000000-0000-0000-0000-000000000001', 'Penempatan',      'assignment', 'MG-019',                               '{"label":"Lokasi B · MG-019"}'::jsonb,            (timestamp '2026-12-23 09:20:00' at time zone 'Asia/Jakarta')),
-  ('c0000000-0000-0000-0000-000000000006', '30000000-0000-0000-0000-000000000001', 'Kalender kerja',  'schedule',   '2027-01',                              '{"label":"Jadwal Januari 2027"}'::jsonb,          (timestamp '2026-12-23 08:14:00' at time zone 'Asia/Jakarta'))
+select v.id, v.actor_id, v.action, v.target_type, v.target_id, v.metadata_safe, v.created_at
+from (values
+  ('c0000000-0000-0000-0000-000000000001'::uuid, '30000000-0000-0000-0000-000000000002'::uuid, 'Akses bukti',     'evidence',   '60000000-0000-0000-0000-000000000001', '{"label":"Foto presensi pulang · MG-026"}'::jsonb, (timestamp '2026-12-23 16:11:00' at time zone 'Asia/Jakarta')),
+  ('c0000000-0000-0000-0000-000000000002'::uuid, '30000000-0000-0000-0000-000000000001'::uuid, 'Unduh rekap',     'report',     '2026-12-22',                           '{"label":"Rekap 22 Desember · 26 baris"}'::jsonb, (timestamp '2026-12-23 15:27:00' at time zone 'Asia/Jakarta')),
+  ('c0000000-0000-0000-0000-000000000003'::uuid, '30000000-0000-0000-0000-000000000003'::uuid, 'Persetujuan',     'leave',      'b0000000-0000-0000-0000-000000000002', '{"label":"Pengajuan sakit · MG-020"}'::jsonb,     (timestamp '2026-12-23 13:52:00' at time zone 'Asia/Jakarta')),
+  ('c0000000-0000-0000-0000-000000000004'::uuid, '30000000-0000-0000-0000-000000000002'::uuid, 'Komentar jurnal', 'daily_log',  '90000000-0000-0000-0000-000000000023', '{"label":"Jurnal 22 Desember · MG-023"}'::jsonb,  (timestamp '2026-12-23 11:09:00' at time zone 'Asia/Jakarta')),
+  ('c0000000-0000-0000-0000-000000000005'::uuid, '30000000-0000-0000-0000-000000000001'::uuid, 'Penempatan',      'assignment', 'MG-019',                               '{"label":"Lokasi B · MG-019"}'::jsonb,            (timestamp '2026-12-23 09:20:00' at time zone 'Asia/Jakarta')),
+  ('c0000000-0000-0000-0000-000000000006'::uuid, '30000000-0000-0000-0000-000000000001'::uuid, 'Kalender kerja',  'schedule',   '2027-01',                              '{"label":"Jadwal Januari 2027"}'::jsonb,          (timestamp '2026-12-23 08:14:00' at time zone 'Asia/Jakarta'))
+) as v(id, actor_id, action, target_type, target_id, metadata_safe, created_at)
+where exists (select 1 from public.profiles p where p.id = v.actor_id)
 on conflict (id) do nothing;
 
-commit;
+-- Ringkasan akun yang dilewati karena konflik email / intern_code lama
+do $$
+declare
+  v_skipped text;
+begin
+  select string_agg(coalesce(su.intern_code, su.role) || ' (' || su.email || ')', ', ' order by su.intern_code nulls first)
+  into v_skipped
+  from _seed_users su
+  where not exists (select 1 from public.profiles p where p.id = su.id);
 
+  if v_skipped is not null then
+    raise notice 'Seed selesai. Akun berikut dilewati karena email/intern_code sudah ada dengan UUID berbeda: %', v_skipped;
+  else
+    raise notice 'Seed selesai. Semua 31 akun berhasil masuk tanpa konflik.';
+  end if;
+end $$;
+
+commit;
