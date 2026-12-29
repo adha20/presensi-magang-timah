@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, FileWarning, History, Lock } from "lucide-react";
 import { toast } from "sonner";
@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/dialog";
 
 export default function AdminMentorTransferPage() {
-  const { db, todayWib, transferMentor } = useAppStore();
+  const { db, transferMentor } = useAppStore();
 
   const interns = useMemo(
     () =>
@@ -43,44 +43,29 @@ export default function AdminMentorTransferPage() {
     [db.users]
   );
 
-  const [internId, setInternId] = useState(interns[0]?.id ?? "");
+  const [internId, setInternId] = useState(interns[0]?.id ?? "int-026");
   const selectedIp = db.internships.find((i) => i.internId === internId);
   const currentMentor = mentors.find((m) => m.id === selectedIp?.mentorId);
 
-  const availableReplacements = useMemo(
-    () => mentors.filter((m) => m.id !== selectedIp?.mentorId),
-    [mentors, selectedIp?.mentorId]
+  const availableReplacements = mentors.filter(
+    (m) => m.id !== selectedIp?.mentorId
   );
 
   const [newMentorId, setNewMentorId] = useState(
-    availableReplacements[0]?.id ?? ""
+    availableReplacements.find((m) => m.id === "usr-mentor-rizki")?.id ??
+      availableReplacements[0]?.id ??
+      ""
   );
-  const [effectiveDate, setEffectiveDate] = useState(todayWib);
+  const [effectiveDate, setEffectiveDate] = useState("2026-12-24");
   const [reason, setReason] = useState(
     "Penyesuaian pembimbing untuk tahap pengujian aplikasi."
   );
 
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
   const [doneInfo, setDoneInfo] = useState<{
     movedCases: number;
     newMentorName: string;
   } | null>(null);
-
-  useEffect(() => {
-    if ((!internId || !interns.some((u) => u.id === internId)) && interns[0]?.id) {
-      setInternId(interns[0].id);
-    }
-  }, [interns, internId]);
-
-  useEffect(() => {
-    if (
-      (!newMentorId || !availableReplacements.some((m) => m.id === newMentorId)) &&
-      availableReplacements[0]?.id
-    ) {
-      setNewMentorId(availableReplacements[0].id);
-    }
-  }, [availableReplacements, newMentorId]);
 
   const selectedIntern = interns.find((u) => u.id === internId);
   const newMentor = mentors.find((m) => m.id === newMentorId);
@@ -93,15 +78,13 @@ export default function AdminMentorTransferPage() {
       (l) => l.internId === internId && l.status === "pending"
     ).length;
 
-  const handleConfirm = async () => {
-    setSubmitting(true);
-    const res = await transferMentor({
+  const handleConfirm = () => {
+    const res = transferMentor({
       internId,
       newMentorId,
       effectiveDate,
       reason,
     });
-    setSubmitting(false);
     if (!res.ok) {
       toast.error(res.message);
       setConfirmOpen(false);
@@ -112,7 +95,6 @@ export default function AdminMentorTransferPage() {
       movedCases: res.data?.movedCases ?? openCasesCount,
       newMentorName: newMentor?.fullName ?? "-",
     });
-    toast.success("Pergantian mentor berhasil dan tercatat di log audit.");
   };
 
   return (
@@ -310,16 +292,10 @@ export default function AdminMentorTransferPage() {
             </p>
           </div>
           <DialogFooter>
-            <Button
-              variant="outline"
-              disabled={submitting}
-              onClick={() => setConfirmOpen(false)}
-            >
+            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
               Batal
             </Button>
-            <Button disabled={submitting} onClick={handleConfirm}>
-              {submitting ? "Memproses..." : "Ganti mentor"}
-            </Button>
+            <Button onClick={handleConfirm}>Ganti mentor</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

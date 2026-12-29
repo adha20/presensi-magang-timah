@@ -8,62 +8,85 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
-import {
-  apiRequest,
-  ApiClientError,
-  EMPTY_DB_STATE,
-  fetchFullDatabaseState,
-  type ServerMePayload,
-} from "@/lib/web-api-adapter";
-import { signInWithSupabase, signOutSupabase } from "@/services/auth.service";
-import { isDateRangeOverlapping } from "@/lib/attendance-rules";
+import { createInitialDatabase } from "@/data/mock-db";
 import type {
+  AuditLog,
   DatabaseState,
+  FieldAssignment,
   HolidayItem,
   LocationItem,
   SessionState,
   UserProfile,
   WorkSchedule,
 } from "@/types/domain";
+import {
+  authenticateMock,
+  clearStoredSession,
+  loadStoredSession,
+} from "@/services/auth.service";
+import {
+  calculateLateMinutes,
+  isDateRangeOverlapping,
+  validateCoordinates,
+  validateScheduleTimes,
+} from "@/lib/attendance-rules";
+import { APP_CONFIG } from "@/lib/config";
+import { formatNowWibTime, formatTanggalPanjang } from "@/lib/utils";
 
-export type ActionResult<T = undefined> =
+type ActionResult<T = undefined> =
   | { ok: true; data?: T; message?: string }
-  | { ok: false; code?: number; message: string };
+  | { ok: false; code?: 403 | 409 | 422; message: string };
 
 interface AppStoreContextValue {
   db: DatabaseState;
   session: SessionState | null;
   authReady: boolean;
-  loadingData: boolean;
-  todayWib: string;
-  refreshData: () => Promise<void>;
-  login: (email: string, password: string) => Promise<ActionResult<SessionState>>;
-  logout: () => Promise<void>;
+  login: (email: string, password: string) => ActionResult<SessionState>;
+  logout: () => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: (role: "admin" | "mentor") => void;
+  // Admin mutations
   addIntern: (payload: {
     fullName: string;
     email: string;
-    password: string;
     unitId: string;
     internCode: string;
-    mentorId: string;
-    baseLocationId: string;
+    password?: string;
+    mentorId?: string;
+    baseLocationId?: string;
     startDate: string;
     endDate: string;
-  }) => Promise<ActionResult>;
+  }) => ActionResult;
+  updateIntern: (payload: {
+    internId: string;
+    fullName: string;
+    email: string;
+    unitId: string;
+    internCode: string;
+    accessStatus: UserProfile["accessStatus"];
+    newPassword?: string;
+  }) => ActionResult;
+  deleteIntern: (internId: string) => ActionResult;
   inviteMentor: (payload: {
     fullName: string;
     email: string;
-    password: string;
     unitId: string;
-  }) => Promise<ActionResult>;
+    password?: string;
+  }) => ActionResult;
+  updateMentor: (payload: {
+    mentorId: string;
+    fullName: string;
+    email: string;
+    unitId: string;
+    accessStatus: UserProfile["accessStatus"];
+    newPassword?: string;
+  }) => ActionResult;
+  deleteMentor: (mentorId: string) => ActionResult;
   updateInternshipPeriod: (
     internshipId: string,
     startDate: string,
     endDate: string
-  ) => Promise<ActionResult>;
+  ) => ActionResult;
   updatePlacement: (payload: {
     internId: string;
     unitId: string;
@@ -71,14 +94,14 @@ interface AppStoreContextValue {
     baseLocationId: string;
     startDate: string;
     endDate: string;
-  }) => Promise<ActionResult>;
+  }) => ActionResult;
   addFieldAssignment: (payload: {
     internId: string;
     locationId: string;
     startDate: string;
     endDate: string;
     note?: string;
-  }) => Promise<ActionResult>;
+  }) => ActionResult;
   checkFieldConflict: (
     internId: string,
     startDate: string,
@@ -89,312 +112,540 @@ interface AppStoreContextValue {
     newMentorId: string;
     effectiveDate: string;
     reason: string;
-  }) => Promise<ActionResult<{ movedCases: number }>>;
+  }) => ActionResult<{ movedCases: number }>;
   saveLocation: (
     payload: Omit<LocationItem, "id" | "unitId"> & { id?: string; unitId?: string }
-  ) => Promise<ActionResult<LocationItem>>;
-  updateSchedule: (payload: WorkSchedule) => Promise<ActionResult>;
-  addHoliday: (payload: Omit<HolidayItem, "id">) => Promise<ActionResult>;
-  deleteHoliday: (holidayId: string) => Promise<ActionResult>;
-  getSignedEvidenceUrl: (
-    evidenceId: string
-  ) => Promise<ActionResult<{ signedUrl: string; mimeType: string; expiresInSeconds: number }>>;
-  downloadAttendanceXlsx: (params: {
-    dateFrom?: string;
-    dateTo?: string;
-    unitId?: string;
-    mentorId?: string;
-    locationId?: string;
-    status?: string;
-    filename?: string;
-  }) => Promise<ActionResult<{ filename: string }>>;
+  ) => ActionResult<LocationItem>;
+  deleteLocation: (locationId: string) => ActionResult;
+  updateSchedule: (payload: WorkSchedule) => ActionResult;
+  addHoliday: (payload: Omit<HolidayItem, "id">) => ActionResult;
+  deleteHoliday: (holidayId: string) => ActionResult;
+  recordAuditExport: (target: string, rowCount: number) => void;
+  // Mentor mutations
+  recordEvidenceAccess: (targetLabel: string) => void;
   decideReviewRequest: (payload: {
     requestId: string;
     decision: "approved" | "rejected";
     reason: string;
-  }) => Promise<ActionResult>;
+  }) => ActionResult;
   decideLeaveRequest: (payload: {
     leaveId: string;
     decision: "approved" | "rejected";
     reason: string;
-  }) => Promise<ActionResult>;
+  }) => ActionResult;
   addJournalComment: (payload: {
     logId: string;
     content: string;
-  }) => Promise<ActionResult>;
+  }) => ActionResult;
 }
 
 const AppStoreContext = createContext<AppStoreContextValue | null>(null);
 
-function toErrorResult(err: unknown): { ok: false; code?: number; message: string } {
-  if (err instanceof ApiClientError) {
-    return { ok: false, code: err.status, message: err.message };
-  }
-  return { ok: false, code: 500, message: (err as Error).message || "Terjadi kesalahan." };
+function makeAudit(
+  actor: UserProfile | null,
+  action: string,
+  target: string,
+  result: AuditLog["result"] = "berhasil"
+): AuditLog {
+  return {
+    id: `aud-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    timeWib: formatNowWibTime(),
+    date: APP_CONFIG.SIMULATION_TODAY_WIB,
+    actorName: actor?.fullName ?? "Sistem",
+    actorRole: actor?.role ?? "admin",
+    action,
+    target,
+    result,
+  };
 }
 
 export function AppStoreProvider({ children }: { children: React.ReactNode }) {
-  const [db, setDb] = useState<DatabaseState>(EMPTY_DB_STATE);
+  const [db, setDb] = useState<DatabaseState>(() => createInitialDatabase());
   const [session, setSession] = useState<SessionState | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [loadingData, setLoadingData] = useState(false);
-  const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
-
-  const hydrateFromServer = useCallback(async (): Promise<ServerMePayload | null> => {
-    try {
-      setLoadingData(true);
-      const me = await apiRequest<ServerMePayload>("/api/v1/me");
-      if (me.actor.role === "intern") {
-        await signOutSupabase();
-        setSession(null);
-        setDb(EMPTY_DB_STATE);
-        return null;
-      }
-      const user: UserProfile = {
-        id: me.actor.id,
-        fullName: me.actor.fullName,
-        email: me.actor.email,
-        role: me.actor.role,
-        unitId: me.actor.unitId ?? "",
-        internCode: me.actor.internCode ?? undefined,
-        isActive: me.actor.isActive,
-        accessStatus: "aktif",
-      };
-      setSession({ user, loggedInAt: me.serverTimeUtc });
-      const nextDb = await fetchFullDatabaseState(me);
-      setDb(nextDb);
-      return me;
-    } catch {
-      setSession(null);
-      setDb(EMPTY_DB_STATE);
-      return null;
-    } finally {
-      setLoadingData(false);
-    }
-  }, []);
 
   useEffect(() => {
-    let active = true;
-    async function bootstrap() {
-      try {
-        const supabase = getSupabaseBrowserClient();
-        const { data } = await supabase.auth.getSession();
-        if (active && data.session) {
-          await hydrateFromServer();
-        }
-      } catch {
-        // Abaikan jika env belum diatur
-      } finally {
-        if (active) setAuthReady(true);
-      }
+    const stored = loadStoredSession();
+    if (stored) {
+      setSession(stored);
     }
-    void bootstrap();
-    return () => {
-      active = false;
-    };
-  }, [hydrateFromServer]);
-
-  const refreshData = useCallback(async () => {
-    await hydrateFromServer();
-  }, [hydrateFromServer]);
+    setAuthReady(true);
+  }, []);
 
   const login = useCallback(
-    async (email: string, password: string): Promise<ActionResult<SessionState>> => {
-      const authRes = await signInWithSupabase(email, password);
-      if (!authRes.ok) {
-        return { ok: false, code: 401, message: authRes.message };
-      }
-      try {
-        const me = await apiRequest<ServerMePayload>("/api/v1/me");
-        if (me.actor.role === "intern") {
-          await signOutSupabase();
-          return {
-            ok: false,
-            code: 403,
-            message: "Akun peserta hanya dapat masuk melalui Aplikasi Mobile Expo.",
-          };
-        }
-        const user: UserProfile = {
-          id: me.actor.id,
-          fullName: me.actor.fullName,
-          email: me.actor.email,
-          role: me.actor.role,
-          unitId: me.actor.unitId ?? "",
-          internCode: me.actor.internCode ?? undefined,
-          isActive: me.actor.isActive,
-          accessStatus: "aktif",
-        };
-        const nextSession: SessionState = { user, loggedInAt: me.serverTimeUtc };
-        setSession(nextSession);
-        const nextDb = await fetchFullDatabaseState(me);
-        setDb(nextDb);
-        return { ok: true, data: nextSession };
-      } catch (err) {
-        await signOutSupabase();
-        return toErrorResult(err);
-      }
+    (email: string, password: string): ActionResult<SessionState> => {
+      const res = authenticateMock(db, email, password);
+      if (!res.ok) return { ok: false, code: 403, message: res.message };
+      setSession(res.session);
+      return { ok: true, data: res.session };
     },
-    []
+    [db]
   );
 
-  const logout = useCallback(async () => {
-    await signOutSupabase();
+  const logout = useCallback(() => {
+    clearStoredSession();
     setSession(null);
-    setDb(EMPTY_DB_STATE);
   }, []);
 
   const markNotificationRead = useCallback((id: string) => {
-    setReadNotifIds((prev) => new Set(prev).add(id));
+    setDb((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) =>
+        n.id === id ? { ...n, isRead: true } : n
+      ),
+    }));
   }, []);
 
-  const markAllNotificationsRead = useCallback(
-    (role: "admin" | "mentor") => {
-      setReadNotifIds((prev) => {
-        const next = new Set(prev);
-        for (const n of db.notifications) {
-          if (n.role === role) next.add(n.id);
-        }
-        return next;
-      });
-    },
-    [db.notifications]
-  );
+  const markAllNotificationsRead = useCallback((role: "admin" | "mentor") => {
+    setDb((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) =>
+        n.role === role ? { ...n, isRead: true } : n
+      ),
+    }));
+  }, []);
 
   const addIntern = useCallback(
-    async (payload: {
+    (payload: {
       fullName: string;
       email: string;
-      password: string;
       unitId: string;
       internCode: string;
-      mentorId: string;
-      baseLocationId: string;
+      password?: string;
+      mentorId?: string;
+      baseLocationId?: string;
       startDate: string;
       endDate: string;
-    }): Promise<ActionResult> => {
-      try {
-        const created = await apiRequest<{ user: { id: string } }>("/api/v1/admin/users", {
-          method: "POST",
-          body: {
-            email: payload.email.trim().toLowerCase(),
-            password: payload.password,
-            fullName: payload.fullName.trim(),
-            role: "intern",
+    }): ActionResult => {
+      const emailNorm = payload.email.trim().toLowerCase();
+      if (!payload.fullName.trim() || !emailNorm || !payload.internCode.trim()) {
+        return { ok: false, code: 422, message: "Semua kolom wajib diisi." };
+      }
+      if (payload.password !== undefined && payload.password.length > 0 && payload.password.length < 8) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Kata sandi minimal 8 karakter.",
+        };
+      }
+      if (payload.endDate < payload.startDate) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Tanggal selesai harus sama atau setelah tanggal mulai.",
+        };
+      }
+      const duplicate = db.users.some((u) => u.email.toLowerCase() === emailNorm);
+      if (duplicate) {
+        return {
+          ok: false,
+          code: 409,
+          message: "Email sudah terdaftar (konflik 409).",
+        };
+      }
+
+      const defaultMentorId =
+        payload.mentorId ||
+        db.users.find((u) => u.role === "mentor" && u.unitId === payload.unitId)
+          ?.id ||
+        db.users.find((u) => u.role === "mentor")?.id ||
+        "";
+      const defaultLocationId =
+        payload.baseLocationId || db.locations[0]?.id || "";
+
+      const newUserId = `int-${Date.now()}`;
+      const newIpId = `ip-${payload.internCode.toLowerCase()}-${Date.now()}`;
+      const newUser: UserProfile = {
+        id: newUserId,
+        fullName: payload.fullName.trim(),
+        email: emailNorm,
+        role: "intern",
+        unitId: payload.unitId,
+        internCode: payload.internCode.trim().toUpperCase(),
+        isActive: true,
+        accessStatus: "aktif",
+        demoPassword: payload.password?.trim() || "password123",
+      };
+
+      setDb((prev) => ({
+        ...prev,
+        users: [newUser, ...prev.users],
+        internships: [
+          {
+            id: newIpId,
+            internId: newUserId,
+            mentorId: defaultMentorId,
             unitId: payload.unitId,
-            internCode: payload.internCode.trim().toUpperCase(),
-          },
-        });
-        await apiRequest("/api/v1/admin/internships", {
-          method: "POST",
-          body: {
-            internId: created.user.id,
-            mentorId: payload.mentorId,
-            unitId: payload.unitId,
-            baseLocationId: payload.baseLocationId,
+            baseLocationId: defaultLocationId,
             startDate: payload.startDate,
             endDate: payload.endDate,
+            isActive: true,
           },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Akun dan penempatan peserta berhasil dibuat." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+          ...prev.internships,
+        ],
+        attendanceDays: [
+          {
+            id: `att-${newUserId}-${APP_CONFIG.SIMULATION_TODAY_WIB}`,
+            internshipId: newIpId,
+            internId: newUserId,
+            date: APP_CONFIG.SIMULATION_TODAY_WIB,
+            locationId: defaultLocationId,
+            effectiveInTime: null,
+            effectiveOutTime: null,
+            isCorrected: false,
+            lateMinutes: 0,
+            dailyStatus: "belum_tercatat",
+            hasJournal: false,
+          },
+          ...prev.attendanceDays,
+        ],
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Tambah akun",
+            `Peserta baru · ${newUser.internCode} (${newUser.fullName})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return { ok: true, message: "Akun peserta berhasil dibuat." };
     },
-    [hydrateFromServer]
+    [db.locations, db.users, session?.user]
+  );
+
+  const updateIntern = useCallback(
+    (payload: {
+      internId: string;
+      fullName: string;
+      email: string;
+      unitId: string;
+      internCode: string;
+      accessStatus: UserProfile["accessStatus"];
+      newPassword?: string;
+    }): ActionResult => {
+      const emailNorm = payload.email.trim().toLowerCase();
+      if (!payload.fullName.trim() || !emailNorm || !payload.internCode.trim()) {
+        return { ok: false, code: 422, message: "Semua kolom wajib diisi." };
+      }
+      const nextPwd = payload.newPassword?.trim();
+      if (nextPwd && nextPwd.length < 8) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Kata sandi baru minimal 8 karakter.",
+        };
+      }
+      const duplicate = db.users.some(
+        (u) => u.id !== payload.internId && u.email.toLowerCase() === emailNorm
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          code: 409,
+          message: "Email sudah digunakan akun lain (konflik 409).",
+        };
+      }
+      const codeUpper = payload.internCode.trim().toUpperCase();
+      setDb((prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.id === payload.internId
+            ? {
+                ...u,
+                fullName: payload.fullName.trim(),
+                email: emailNorm,
+                unitId: payload.unitId,
+                internCode: codeUpper,
+                accessStatus: payload.accessStatus,
+                ...(nextPwd ? { demoPassword: nextPwd } : {}),
+              }
+            : u
+        ),
+        internships: prev.internships.map((i) =>
+          i.internId === payload.internId ? { ...i, unitId: payload.unitId } : i
+        ),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            nextPwd ? "Ubah akun & sandi" : "Ubah akun",
+            `Peserta · ${codeUpper} (${payload.fullName.trim()})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return {
+        ok: true,
+        message: nextPwd
+          ? "Data akun dan kata sandi peserta berhasil diperbarui."
+          : "Data akun peserta berhasil diperbarui.",
+      };
+    },
+    [db.users, session?.user]
+  );
+
+  const deleteIntern = useCallback(
+    (internId: string): ActionResult => {
+      const target = db.users.find((u) => u.id === internId && u.role === "intern");
+      if (!target) {
+        return { ok: false, code: 422, message: "Akun peserta tidak ditemukan." };
+      }
+      setDb((prev) => ({
+        ...prev,
+        users: prev.users.filter((u) => u.id !== internId),
+        internships: prev.internships.filter((i) => i.internId !== internId),
+        fieldAssignments: prev.fieldAssignments.filter(
+          (fa) => fa.internId !== internId
+        ),
+        attendanceDays: prev.attendanceDays.filter((d) => d.internId !== internId),
+        dailyLogs: prev.dailyLogs.filter((l) => l.internId !== internId),
+        reviewRequests: prev.reviewRequests.filter((r) => r.internId !== internId),
+        leaveRequests: prev.leaveRequests.filter((l) => l.internId !== internId),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Hapus akun",
+            `Peserta · ${target.internCode ?? "-"} (${target.fullName})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true, message: `Akun ${target.fullName} berhasil dihapus.` };
+    },
+    [db.users, session?.user]
   );
 
   const inviteMentor = useCallback(
-    async (payload: {
+    (payload: {
       fullName: string;
       email: string;
-      password: string;
       unitId: string;
-    }): Promise<ActionResult> => {
-      try {
-        await apiRequest("/api/v1/admin/users", {
-          method: "POST",
-          body: {
-            email: payload.email.trim().toLowerCase(),
-            password: payload.password,
-            fullName: payload.fullName.trim(),
-            role: "mentor",
-            unitId: payload.unitId,
-          },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Akun mentor berhasil dibuat." };
-      } catch (err) {
-        return toErrorResult(err);
+      password?: string;
+    }): ActionResult => {
+      const emailNorm = payload.email.trim().toLowerCase();
+      if (!payload.fullName.trim() || !emailNorm) {
+        return { ok: false, code: 422, message: "Nama lengkap dan email wajib diisi." };
       }
+      const initPwd = payload.password?.trim();
+      if (initPwd && initPwd.length < 8) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Kata sandi minimal 8 karakter.",
+        };
+      }
+      if (db.users.some((u) => u.email.toLowerCase() === emailNorm)) {
+        return {
+          ok: false,
+          code: 409,
+          message: "Email mentor sudah terdaftar (konflik 409).",
+        };
+      }
+      const newMentor: UserProfile = {
+        id: `usr-mentor-${Date.now()}`,
+        fullName: payload.fullName.trim(),
+        email: emailNorm,
+        role: "mentor",
+        unitId: payload.unitId,
+        isActive: true,
+        accessStatus: "aktif",
+        demoPassword: initPwd || "password123",
+      };
+      setDb((prev) => ({
+        ...prev,
+        users: [...prev.users, newMentor],
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Undang mentor",
+            `Mentor · ${newMentor.fullName} (${newMentor.email})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true, message: "Undangan mentor berhasil dikirim (simulasi)." };
     },
-    [hydrateFromServer]
+    [db.users, session?.user]
+  );
+
+  const updateMentor = useCallback(
+    (payload: {
+      mentorId: string;
+      fullName: string;
+      email: string;
+      unitId: string;
+      accessStatus: UserProfile["accessStatus"];
+      newPassword?: string;
+    }): ActionResult => {
+      const emailNorm = payload.email.trim().toLowerCase();
+      if (!payload.fullName.trim() || !emailNorm) {
+        return { ok: false, code: 422, message: "Nama lengkap dan email wajib diisi." };
+      }
+      const nextPwd = payload.newPassword?.trim();
+      if (nextPwd && nextPwd.length < 8) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Kata sandi baru minimal 8 karakter.",
+        };
+      }
+      const duplicate = db.users.some(
+        (u) => u.id !== payload.mentorId && u.email.toLowerCase() === emailNorm
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          code: 409,
+          message: "Email sudah digunakan akun lain (konflik 409).",
+        };
+      }
+      setDb((prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.id === payload.mentorId
+            ? {
+                ...u,
+                fullName: payload.fullName.trim(),
+                email: emailNorm,
+                unitId: payload.unitId,
+                accessStatus: payload.accessStatus,
+                ...(nextPwd ? { demoPassword: nextPwd } : {}),
+              }
+            : u
+        ),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            nextPwd ? "Ubah akun & sandi" : "Ubah akun",
+            `Mentor · ${payload.fullName.trim()} (${emailNorm})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return {
+        ok: true,
+        message: nextPwd
+          ? "Data akun dan kata sandi mentor berhasil diperbarui."
+          : "Data akun mentor berhasil diperbarui.",
+      };
+    },
+    [db.users, session?.user]
+  );
+
+  const deleteMentor = useCallback(
+    (mentorId: string): ActionResult => {
+      const target = db.users.find((u) => u.id === mentorId && u.role === "mentor");
+      if (!target) {
+        return { ok: false, code: 422, message: "Akun mentor tidak ditemukan." };
+      }
+      const activeMentees = db.internships.filter(
+        (i) => i.mentorId === mentorId && i.isActive
+      ).length;
+      if (activeMentees > 0) {
+        return {
+          ok: false,
+          code: 409,
+          message: `${target.fullName} masih membimbing ${activeMentees} peserta aktif. Pindahkan bimbingan melalui menu Ganti mentor terlebih dahulu.`,
+        };
+      }
+      setDb((prev) => ({
+        ...prev,
+        users: prev.users.filter((u) => u.id !== mentorId),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Hapus akun",
+            `Mentor · ${target.fullName} (${target.email})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true, message: `Akun mentor ${target.fullName} berhasil dihapus.` };
+    },
+    [db.internships, db.users, session?.user]
   );
 
   const updateInternshipPeriod = useCallback(
-    async (internshipId: string, startDate: string, endDate: string): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/admin/internships/${internshipId}`, {
-          method: "PATCH",
-          body: { startDate, endDate },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Periode magang berhasil diperbarui." };
-      } catch (err) {
-        return toErrorResult(err);
+    (internshipId: string, startDate: string, endDate: string): ActionResult => {
+      if (!startDate || !endDate || endDate < startDate) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Tanggal selesai harus sama atau sesudah tanggal mulai.",
+        };
       }
+      setDb((prev) => {
+        const ip = prev.internships.find((i) => i.id === internshipId);
+        const intern = prev.users.find((u) => u.id === ip?.internId);
+        return {
+          ...prev,
+          internships: prev.internships.map((i) =>
+            i.id === internshipId ? { ...i, startDate, endDate } : i
+          ),
+          auditLogs: [
+            makeAudit(
+              session?.user ?? null,
+              "Edit periode",
+              `${intern?.internCode ?? internshipId} · ${startDate} s.d. ${endDate}`
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+      return { ok: true, message: "Periode magang berhasil diperbarui." };
     },
-    [hydrateFromServer]
+    [session?.user]
   );
 
   const updatePlacement = useCallback(
-    async (payload: {
+    (payload: {
       internId: string;
       unitId: string;
       mentorId: string;
       baseLocationId: string;
       startDate: string;
       endDate: string;
-    }): Promise<ActionResult> => {
-      try {
-        const ip = db.internships.find((i) => i.internId === payload.internId);
-        if (ip) {
-          await apiRequest(`/api/v1/admin/internships/${ip.id}`, {
-            method: "PATCH",
-            body: {
-              unitId: payload.unitId,
-              mentorId: payload.mentorId,
-              baseLocationId: payload.baseLocationId,
-              startDate: payload.startDate,
-              endDate: payload.endDate,
-            },
-          });
-          if (ip.unitId !== payload.unitId) {
-            await apiRequest(`/api/v1/admin/users/${payload.internId}`, {
-              method: "PATCH",
-              body: { unitId: payload.unitId },
-            });
-          }
-        } else {
-          await apiRequest("/api/v1/admin/internships", {
-            method: "POST",
-            body: {
-              internId: payload.internId,
-              mentorId: payload.mentorId,
-              unitId: payload.unitId,
-              baseLocationId: payload.baseLocationId,
-              startDate: payload.startDate,
-              endDate: payload.endDate,
-            },
-          });
-        }
-        await hydrateFromServer();
-        return { ok: true, message: "Data penempatan peserta tersimpan." };
-      } catch (err) {
-        return toErrorResult(err);
+    }): ActionResult => {
+      if (payload.endDate < payload.startDate) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Tanggal selesai harus sama atau setelah tanggal mulai.",
+        };
       }
+      setDb((prev) => {
+        const intern = prev.users.find((u) => u.id === payload.internId);
+        const loc = prev.locations.find((l) => l.id === payload.baseLocationId);
+        return {
+          ...prev,
+          users: prev.users.map((u) =>
+            u.id === payload.internId ? { ...u, unitId: payload.unitId } : u
+          ),
+          internships: prev.internships.map((i) =>
+            i.internId === payload.internId
+              ? {
+                  ...i,
+                  unitId: payload.unitId,
+                  mentorId: payload.mentorId,
+                  baseLocationId: payload.baseLocationId,
+                  startDate: payload.startDate,
+                  endDate: payload.endDate,
+                }
+              : i
+          ),
+          auditLogs: [
+            makeAudit(
+              session?.user ?? null,
+              "Penempatan",
+              `${loc?.name ?? "-"} · ${intern?.internCode ?? payload.internId}`
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+      return { ok: true, message: "Data penempatan peserta tersimpan." };
     },
-    [db.internships, hydrateFromServer]
+    [session?.user]
   );
 
   const checkFieldConflict = useCallback(
@@ -417,43 +668,85 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addFieldAssignment = useCallback(
-    async (payload: {
+    (payload: {
       internId: string;
       locationId: string;
       startDate: string;
       endDate: string;
       note?: string;
-    }): Promise<ActionResult> => {
+    }): ActionResult => {
       const ip = db.internships.find((i) => i.internId === payload.internId);
-      if (!ip) {
-        return { ok: false, code: 422, message: "Peserta belum memiliki penempatan utama." };
+      if (!ip) return { ok: false, code: 422, message: "Peserta tidak ditemukan." };
+      if (payload.endDate < payload.startDate) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Tanggal selesai harus sama atau sesudah tanggal mulai.",
+        };
       }
-      try {
-        await apiRequest("/api/v1/admin/assignments", {
-          method: "POST",
-          body: {
-            internshipId: ip.id,
-            locationId: payload.locationId,
-            startDate: payload.startDate,
-            endDate: payload.endDate,
-          },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Penugasan lapangan berhasil disimpan." };
-      } catch (err) {
-        return toErrorResult(err);
+      if (payload.startDate < ip.startDate || payload.endDate > ip.endDate) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Tanggal tugas lapangan berada di luar periode magang.",
+        };
       }
+      const conflict = db.fieldAssignments.find(
+        (fa) =>
+          fa.internId === payload.internId &&
+          isDateRangeOverlapping(
+            fa.startDate,
+            fa.endDate,
+            payload.startDate,
+            payload.endDate
+          )
+      );
+      if (conflict) {
+        return {
+          ok: false,
+          code: 409,
+          message: `Jadwal bertabrakan dengan penugasan ${conflict.startDate} s.d. ${conflict.endDate}.`,
+        };
+      }
+
+      const newAssignment: FieldAssignment = {
+        id: `fa-${Date.now()}`,
+        internshipId: ip.id,
+        internId: payload.internId,
+        locationId: payload.locationId,
+        startDate: payload.startDate,
+        endDate: payload.endDate,
+        note: payload.note,
+      };
+
+      setDb((prev) => {
+        const intern = prev.users.find((u) => u.id === payload.internId);
+        const loc = prev.locations.find((l) => l.id === payload.locationId);
+        return {
+          ...prev,
+          fieldAssignments: [newAssignment, ...prev.fieldAssignments],
+          auditLogs: [
+            makeAudit(
+              session?.user ?? null,
+              "Tugas lapangan",
+              `${loc?.name ?? "-"} · ${intern?.internCode ?? "-"} (${payload.startDate}–${payload.endDate})`
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+      return { ok: true, message: "Penugasan lapangan berhasil disimpan." };
     },
-    [db.internships, hydrateFromServer]
+    [db.fieldAssignments, db.internships, session?.user]
   );
 
   const transferMentor = useCallback(
-    async (payload: {
+    (payload: {
       internId: string;
       newMentorId: string;
       effectiveDate: string;
       reason: string;
-    }): Promise<ActionResult<{ movedCases: number }>> => {
+    }): ActionResult<{ movedCases: number }> => {
       if (!payload.reason.trim()) {
         return { ok: false, code: 422, message: "Alasan penggantian wajib diisi." };
       }
@@ -466,399 +759,557 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           message: "Mentor pengganti harus berbeda dari mentor saat ini.",
         };
       }
-      try {
-        const res = await apiRequest<{ movedCases?: number }>(
-          `/api/v1/admin/internships/${ip.id}`,
-          {
-            method: "PATCH",
-            body: {
-              mentorId: payload.newMentorId,
-              reason: payload.reason.trim(),
-            },
-          }
-        );
-        await hydrateFromServer();
+
+      const movedReviews = db.reviewRequests.filter(
+        (r) => r.internId === payload.internId && r.status === "pending"
+      ).length;
+      const movedLeaves = db.leaveRequests.filter(
+        (l) => l.internId === payload.internId && l.status === "pending"
+      ).length;
+      const movedCases = movedReviews + movedLeaves;
+
+      setDb((prev) => {
+        const intern = prev.users.find((u) => u.id === payload.internId);
+        const oldMentor = prev.users.find((u) => u.id === ip.mentorId);
+        const newMentor = prev.users.find((u) => u.id === payload.newMentorId);
         return {
-          ok: true,
-          data: { movedCases: res.movedCases ?? 0 },
-          message: "Pergantian mentor berhasil diterapkan secara atomik.",
+          ...prev,
+          internships: prev.internships.map((i) =>
+            i.internId === payload.internId
+              ? { ...i, mentorId: payload.newMentorId }
+              : i
+          ),
+          // Pemindahan atomik seluruh kasus terbuka (FR-07)
+          reviewRequests: prev.reviewRequests.map((r) =>
+            r.internId === payload.internId && r.status === "pending"
+              ? { ...r, mentorId: payload.newMentorId }
+              : r
+          ),
+          leaveRequests: prev.leaveRequests.map((l) =>
+            l.internId === payload.internId && l.status === "pending"
+              ? { ...l, mentorId: payload.newMentorId }
+              : l
+          ),
+          auditLogs: [
+            makeAudit(
+              session?.user ?? null,
+              "Ganti mentor",
+              `${intern?.internCode ?? "-"} · ${oldMentor?.fullName ?? "-"} → ${newMentor?.fullName ?? "-"} (${movedCases} kasus dipindahkan)`
+            ),
+            ...prev.auditLogs,
+          ],
         };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+      });
+
+      return {
+        ok: true,
+        data: { movedCases },
+        message: "Pergantian mentor berhasil diterapkan secara atomik.",
+      };
     },
-    [db.internships, hydrateFromServer]
+    [db.internships, db.leaveRequests, db.reviewRequests, session?.user]
   );
 
   const saveLocation = useCallback(
-    async (
+    (
       payload: Omit<LocationItem, "id" | "unitId"> & { id?: string; unitId?: string }
-    ): Promise<ActionResult<LocationItem>> => {
-      try {
-        const unitId = payload.unitId ?? session?.user.unitId ?? db.units[0]?.id;
-        if (payload.id) {
-          const res = await apiRequest<{
-            location: {
-              id: string;
-              unit_id: string;
-              name: string;
-              latitude: number;
-              longitude: number;
-              radius_meters: number;
-              is_active: boolean;
-            };
-          }>(`/api/v1/admin/locations/${payload.id}`, {
-            method: "PATCH",
-            body: {
-              name: payload.name,
-              latitude: payload.lat,
-              longitude: payload.lng,
-              radiusMeters: payload.radiusMeters,
-              isActive: payload.isActive,
-            },
-          });
-          await hydrateFromServer();
-          return {
-            ok: true,
-            data: {
-              id: res.location.id,
-              unitId: res.location.unit_id,
-              name: res.location.name,
-              region: payload.region || "Pangkalpinang",
-              lat: res.location.latitude,
-              lng: res.location.longitude,
-              radiusMeters: res.location.radius_meters,
-              isActive: res.location.is_active,
-            },
-            message: "Lokasi & radius berhasil diperbarui.",
-          };
-        }
-        const res = await apiRequest<{
-          location: {
-            id: string;
-            unit_id: string;
-            name: string;
-            latitude: number;
-            longitude: number;
-            radius_meters: number;
-            is_active: boolean;
-          };
-        }>("/api/v1/admin/locations", {
-          method: "POST",
-          body: {
-            unitId,
-            name: payload.name,
-            latitude: payload.lat,
-            longitude: payload.lng,
-            radiusMeters: payload.radiusMeters,
-            isActive: payload.isActive,
-          },
-        });
-        await hydrateFromServer();
-        return {
-          ok: true,
-          data: {
-            id: res.location.id,
-            unitId: res.location.unit_id,
-            name: res.location.name,
-            region: payload.region || "Pangkalpinang",
-            lat: res.location.latitude,
-            lng: res.location.longitude,
-            radiusMeters: res.location.radius_meters,
-            isActive: res.location.is_active,
-          },
-          message: "Lokasi & radius berhasil disimpan.",
-        };
-      } catch (err) {
-        return toErrorResult(err);
+    ): ActionResult<LocationItem> => {
+      if (!payload.name.trim()) {
+        return { ok: false, code: 422, message: "Nama lokasi wajib diisi." };
       }
+      const err = validateCoordinates(payload.lat, payload.lng, payload.radiusMeters);
+      if (err) return { ok: false, code: 422, message: err };
+
+      const loc: LocationItem = {
+        id: payload.id ?? `loc-${Date.now()}`,
+        name: payload.name.trim(),
+        region: payload.region.trim() || "Pangkalpinang",
+        lat: payload.lat,
+        lng: payload.lng,
+        radiusMeters: payload.radiusMeters,
+        isActive: payload.isActive,
+        unitId: payload.unitId ?? "unit-hc",
+      };
+
+      setDb((prev) => {
+        const exists = prev.locations.some((l) => l.id === loc.id);
+        return {
+          ...prev,
+          locations: exists
+            ? prev.locations.map((l) => (l.id === loc.id ? loc : l))
+            : [...prev.locations, loc],
+          auditLogs: [
+            makeAudit(
+              session?.user ?? null,
+              exists ? "Ubah lokasi" : "Tambah lokasi",
+              `${loc.name} · Radius ${loc.radiusMeters} m`
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+      return { ok: true, data: loc, message: "Lokasi & radius berhasil disimpan." };
     },
-    [db.units, hydrateFromServer, session?.user.unitId]
+    [session?.user]
+  );
+
+  const deleteLocation = useCallback(
+    (locationId: string): ActionResult => {
+      const target = db.locations.find((l) => l.id === locationId);
+      if (!target) {
+        return { ok: false, code: 422, message: "Lokasi tidak ditemukan." };
+      }
+      const usedByInternship = db.internships.filter(
+        (i) => i.isActive && i.baseLocationId === locationId
+      ).length;
+      if (usedByInternship > 0) {
+        return {
+          ok: false,
+          code: 409,
+          message: `Lokasi ${target.name} masih digunakan sebagai lokasi dasar oleh ${usedByInternship} peserta aktif. Pindahkan penempatan peserta terlebih dahulu.`,
+        };
+      }
+      const usedByField = db.fieldAssignments.filter(
+        (fa) => fa.locationId === locationId
+      ).length;
+      if (usedByField > 0) {
+        return {
+          ok: false,
+          code: 409,
+          message: `Lokasi ${target.name} masih tercatat pada ${usedByField} penugasan lapangan.`,
+        };
+      }
+      setDb((prev) => ({
+        ...prev,
+        locations: prev.locations.filter((l) => l.id !== locationId),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Hapus lokasi",
+            `${target.name} (${target.region})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true, message: `Lokasi ${target.name} berhasil dihapus.` };
+    },
+    [db.fieldAssignments, db.internships, db.locations, session?.user]
   );
 
   const updateSchedule = useCallback(
-    async (payload: WorkSchedule): Promise<ActionResult> => {
+    (payload: WorkSchedule): ActionResult => {
+      const err = validateScheduleTimes(payload.checkInTime, payload.checkOutTime);
+      if (err) return { ok: false, code: 422, message: err };
       if (payload.workDays.length === 0) {
         return { ok: false, code: 422, message: "Pilih minimal satu hari kerja." };
       }
-      try {
-        const items = [1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({
-          dayOfWeek,
-          isWorkingDay: payload.workDays.includes(dayOfWeek),
-          checkInTime: payload.checkInTime,
-          checkOutTime: payload.checkOutTime,
-          lateToleranceMinutes: payload.toleranceMinutes,
-        }));
-        await apiRequest("/api/v1/admin/schedules", {
-          method: "PATCH",
-          body: {
-            unitId: payload.unitId,
-            items,
-          },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Jadwal reguler berhasil diperbarui." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+      setDb((prev) => ({
+        ...prev,
+        schedules: prev.schedules.map((s) =>
+          s.unitId === payload.unitId ? payload : s
+        ),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Kalender kerja",
+            `Jadwal ${payload.checkInTime}–${payload.checkOutTime} (toleransi ${payload.toleranceMinutes} mnt)`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true, message: "Jadwal reguler berhasil diperbarui." };
     },
-    [hydrateFromServer]
+    [session?.user]
   );
 
   const addHoliday = useCallback(
-    async (payload: Omit<HolidayItem, "id">): Promise<ActionResult> => {
-      try {
-        await apiRequest("/api/v1/admin/holidays", {
-          method: "POST",
-          body: {
-            unitId: payload.unitId ?? session?.user.unitId ?? db.units[0]?.id,
-            holidayDate: payload.date,
-            description: payload.name,
-          },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Hari libur berhasil ditambahkan." };
-      } catch (err) {
-        return toErrorResult(err);
+    (payload: Omit<HolidayItem, "id">): ActionResult => {
+      if (!payload.name.trim() || !payload.date) {
+        return { ok: false, code: 422, message: "Nama dan tanggal libur wajib diisi." };
       }
+      if (db.holidays.some((h) => h.date === payload.date)) {
+        return { ok: false, code: 409, message: "Tanggal libur sudah terdaftar." };
+      }
+      const item: HolidayItem = {
+        id: `hol-${Date.now()}`,
+        name: payload.name.trim(),
+        date: payload.date,
+        unitId: payload.unitId,
+      };
+      setDb((prev) => ({
+        ...prev,
+        holidays: [...prev.holidays, item].sort((a, b) =>
+          a.date.localeCompare(b.date)
+        ),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Tambah hari libur",
+            `${item.name} · ${formatTanggalPanjang(item.date)}`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true, message: "Hari libur berhasil ditambahkan." };
     },
-    [db.units, hydrateFromServer, session?.user.unitId]
+    [db.holidays, session?.user]
   );
 
   const deleteHoliday = useCallback(
-    async (holidayId: string): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/admin/holidays?id=${encodeURIComponent(holidayId)}`, {
-          method: "DELETE",
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Hari libur dihapus." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+    (holidayId: string): ActionResult => {
+      setDb((prev) => {
+        const target = prev.holidays.find((h) => h.id === holidayId);
+        return {
+          ...prev,
+          holidays: prev.holidays.filter((h) => h.id !== holidayId),
+          auditLogs: [
+            makeAudit(
+              session?.user ?? null,
+              "Hapus hari libur",
+              target ? `${target.name} · ${target.date}` : holidayId
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+      return { ok: true, message: "Hari libur dihapus." };
     },
-    [hydrateFromServer]
+    [session?.user]
   );
 
-  const getSignedEvidenceUrl = useCallback(
-    async (
-      evidenceId: string
-    ): Promise<ActionResult<{ signedUrl: string; mimeType: string; expiresInSeconds: number }>> => {
-      try {
-        const res = await apiRequest<{
-          signedUrl: string;
-          mimeType: string;
-          expiresInSeconds: number;
-        }>(`/api/v1/evidence/${encodeURIComponent(evidenceId)}/signed-url`);
-        return { ok: true, data: res };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+  const recordAuditExport = useCallback(
+    (target: string, rowCount: number) => {
+      setDb((prev) => ({
+        ...prev,
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Unduh rekap",
+            `${target} · ${rowCount} baris`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
     },
-    []
+    [session?.user]
   );
 
-  const downloadAttendanceXlsx = useCallback(
-    async (params: {
-      dateFrom?: string;
-      dateTo?: string;
-      unitId?: string;
-      mentorId?: string;
-      locationId?: string;
-      status?: string;
-      filename?: string;
-    }): Promise<ActionResult<{ filename: string }>> => {
-      try {
-        const sp = new URLSearchParams();
-        sp.set("format", "xlsx");
-        if (params.dateFrom) sp.set("dateFrom", params.dateFrom);
-        if (params.dateTo) sp.set("dateTo", params.dateTo);
-        if (params.mentorId && params.mentorId !== "all") sp.set("mentorId", params.mentorId);
-        if (params.locationId && params.locationId !== "all") sp.set("locationId", params.locationId);
-        if (params.status && params.status !== "all" && params.status !== "hadir" && params.status !== "terlambat" && params.status !== "izin_sakit") {
-          sp.set("status", params.status);
-        }
-
-        const res = await fetch(`/api/v1/reports/attendance?${sp.toString()}`, {
-          credentials: "include",
-        });
-        if (!res.ok) {
-          const json = await res.json().catch(() => null);
-          return {
-            ok: false,
-            code: res.status,
-            message: json?.error?.message ?? "Gagal mengunduh file Excel.",
-          };
-        }
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const filename = params.filename ?? `rekap-presensi-${params.dateFrom ?? db.todayWib ?? "export"}.xlsx`;
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        await hydrateFromServer();
-        return { ok: true, data: { filename } };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+  const recordEvidenceAccess = useCallback(
+    (targetLabel: string) => {
+      setDb((prev) => ({
+        ...prev,
+        auditLogs: [
+          makeAudit(session?.user ?? null, "Akses bukti", targetLabel),
+          ...prev.auditLogs,
+        ],
+      }));
     },
-    [db.todayWib, hydrateFromServer]
+    [session?.user]
   );
 
   const decideReviewRequest = useCallback(
-    async (payload: {
+    (payload: {
       requestId: string;
       decision: "approved" | "rejected";
       reason: string;
-    }): Promise<ActionResult> => {
-      const req = db.reviewRequests.find((r) => r.id === payload.requestId);
-      if (!req) return { ok: false, code: 404, message: "Pengajuan tidak ditemukan." };
-      try {
-        await apiRequest(`/api/v1/reviews/${payload.requestId}/decision`, {
-          method: "POST",
-          body: {
-            decision: payload.decision,
-            version: req.version,
-            reason: payload.reason.trim(),
-          },
-        });
-        await hydrateFromServer();
-        return {
-          ok: true,
-          message:
-            payload.decision === "approved"
-              ? "Pengajuan berhasil disetujui."
-              : "Pengajuan berhasil ditolak.",
-        };
-      } catch (err) {
-        return toErrorResult(err);
+    }): ActionResult => {
+      if (!payload.reason.trim()) {
+        return { ok: false, code: 422, message: "Alasan keputusan wajib diisi." };
       }
+      const req = db.reviewRequests.find((r) => r.id === payload.requestId);
+      if (!req) return { ok: false, code: 422, message: "Kasus tidak ditemukan." };
+      if (req.status !== "pending") {
+        return { ok: false, code: 409, message: "Kasus ini sudah diputus sebelumnya." };
+      }
+
+      const day = db.attendanceDays.find((d) => d.id === req.attendanceDayId);
+      if (payload.decision === "approved" && day && req.type === "koreksi_pulang" && !day.hasJournal) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Persetujuan koreksi pulang memerlukan jurnal yang sudah tersimpan.",
+        };
+      }
+
+      const decidedAt = `${formatTanggalPanjang(APP_CONFIG.SIMULATION_TODAY_WIB)} · ${formatNowWibTime()} WIB`;
+
+      setDb((prev) => {
+        const intern = prev.users.find((u) => u.id === req.internId);
+        const schedule = prev.schedules[0];
+
+        const updatedDays = prev.attendanceDays.map((d) => {
+          if (d.id !== req.attendanceDayId) return d;
+          const next = { ...d };
+
+          if (payload.decision === "approved") {
+            if (req.type === "koreksi_masuk" && req.proposedTime) {
+              next.originalInTime = d.effectiveInTime;
+              next.effectiveInTime = req.proposedTime;
+              next.isCorrected = true;
+              next.inStatus = "sah";
+              next.lateMinutes = calculateLateMinutes(
+                req.proposedTime,
+                schedule,
+                d.date
+              );
+            } else if (req.type === "koreksi_pulang" && req.proposedTime) {
+              next.originalOutTime = d.effectiveOutTime;
+              next.effectiveOutTime = req.proposedTime;
+              next.isCorrected = true;
+              next.outStatus = "sah";
+            } else {
+              // GPS meragukan / mock gps disahkan
+              if (next.outStatus === "menunggu_tinjauan") next.outStatus = "sah";
+              if (next.inStatus === "menunggu_tinjauan") next.inStatus = "sah";
+            }
+            const hasOtherOpen = prev.reviewRequests.some(
+              (other) =>
+                other.id !== req.id &&
+                other.attendanceDayId === d.id &&
+                other.status === "pending"
+            );
+            if (hasOtherOpen) {
+              next.dailyStatus = "menunggu_tinjauan";
+            } else if (next.effectiveInTime && next.effectiveOutTime && next.hasJournal) {
+              next.dailyStatus = "lengkap";
+            } else if (next.effectiveInTime) {
+              next.dailyStatus = "sudah_masuk";
+            }
+          } else {
+            // Ditolak: pertahankan jam sah terdahulu, tandai perlu perbaikan (FR-18)
+            next.dailyStatus = "perlu_perbaikan";
+            if (req.type === "gps_meragukan" || req.type === "koreksi_pulang") {
+              next.outStatus = "ditolak";
+            } else {
+              next.inStatus = "ditolak";
+            }
+          }
+          return next;
+        });
+
+        return {
+          ...prev,
+          attendanceDays: updatedDays,
+          reviewRequests: prev.reviewRequests.map((r) =>
+            r.id === req.id
+              ? {
+                  ...r,
+                  status: payload.decision,
+                  version: r.version + 1,
+                  decisionByName: session?.user.fullName ?? "Mentor",
+                  decisionReason: payload.reason.trim(),
+                  decisionAtWib: decidedAt,
+                }
+              : r
+          ),
+          auditLogs: [
+            makeAudit(
+              session?.user ?? null,
+              payload.decision === "approved" ? "Persetujuan" : "Penolakan",
+              `${req.typeLabel} · ${intern?.internCode ?? "-"}`
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+
+      return {
+        ok: true,
+        message:
+          payload.decision === "approved"
+            ? "Pengajuan berhasil disetujui."
+            : "Pengajuan berhasil ditolak.",
+      };
     },
-    [db.reviewRequests, hydrateFromServer]
+    [db.attendanceDays, db.reviewRequests, session?.user]
   );
 
   const decideLeaveRequest = useCallback(
-    async (payload: {
+    (payload: {
       leaveId: string;
       decision: "approved" | "rejected";
       reason: string;
-    }): Promise<ActionResult> => {
-      const lv = db.leaveRequests.find((l) => l.id === payload.leaveId);
-      if (!lv) return { ok: false, code: 404, message: "Pengajuan izin/sakit tidak ditemukan." };
-      try {
-        await apiRequest(`/api/v1/leaves/${payload.leaveId}/decision`, {
-          method: "POST",
-          body: {
-            decision: payload.decision,
-            version: lv.version,
-            reason: payload.reason.trim(),
-          },
-        });
-        await hydrateFromServer();
-        return {
-          ok: true,
-          message:
-            payload.decision === "approved"
-              ? "Pengajuan izin/sakit disetujui."
-              : "Pengajuan izin/sakit ditolak.",
-        };
-      } catch (err) {
-        return toErrorResult(err);
+    }): ActionResult => {
+      if (!payload.reason.trim()) {
+        return { ok: false, code: 422, message: "Alasan keputusan wajib diisi." };
       }
+      const leave = db.leaveRequests.find((l) => l.id === payload.leaveId);
+      if (!leave) return { ok: false, code: 422, message: "Pengajuan tidak ditemukan." };
+      if (leave.status !== "pending") {
+        return { ok: false, code: 409, message: "Pengajuan sudah diputus." };
+      }
+
+      const decidedAt = `${formatTanggalPanjang(APP_CONFIG.SIMULATION_TODAY_WIB)} · ${formatNowWibTime()} WIB`;
+
+      setDb((prev) => {
+        const intern = prev.users.find((u) => u.id === leave.internId);
+        // Catatan FR-27: jangan membuat jam masuk fiktif saat menyetujui izin/sakit
+        const updatedDays = prev.attendanceDays.map((d) => {
+          if (
+            d.internId === leave.internId &&
+            d.date >= leave.startDate &&
+            d.date <= leave.endDate
+          ) {
+            return {
+              ...d,
+              leaveRequestStatus: payload.decision,
+              dailyStatus:
+                payload.decision === "approved"
+                  ? ("belum_tercatat" as const)
+                  : ("perlu_perbaikan" as const),
+            };
+          }
+          return d;
+        });
+
+        return {
+          ...prev,
+          attendanceDays: updatedDays,
+          leaveRequests: prev.leaveRequests.map((l) =>
+            l.id === leave.id
+              ? {
+                  ...l,
+                  status: payload.decision,
+                  version: l.version + 1,
+                  decisionByName: session?.user.fullName ?? "Mentor",
+                  decisionReason: payload.reason.trim(),
+                  decisionAtWib: decidedAt,
+                }
+              : l
+          ),
+          auditLogs: [
+            makeAudit(
+              session?.user ?? null,
+              payload.decision === "approved" ? "Persetujuan" : "Penolakan",
+              `Pengajuan ${leave.leaveType} · ${intern?.internCode ?? "-"}`
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+
+      return {
+        ok: true,
+        message:
+          payload.decision === "approved"
+            ? "Pengajuan izin/sakit disetujui."
+            : "Pengajuan izin/sakit ditolak.",
+      };
     },
-    [db.leaveRequests, hydrateFromServer]
+    [db.leaveRequests, session?.user]
   );
 
   const addJournalComment = useCallback(
-    async (payload: { logId: string; content: string }): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/logs/${payload.logId}/comments`, {
-          method: "POST",
-          body: { commentText: payload.content.trim() },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Komentar berhasil dikirim." };
-      } catch (err) {
-        return toErrorResult(err);
+    (payload: { logId: string; content: string }): ActionResult => {
+      const trimmed = payload.content.trim();
+      if (!trimmed) {
+        return { ok: false, code: 422, message: "Komentar tidak boleh kosong." };
       }
+      const createdAtWib = `${formatTanggalPanjang(APP_CONFIG.SIMULATION_TODAY_WIB)} · ${formatNowWibTime()} WIB`;
+      setDb((prev) => {
+        const log = prev.dailyLogs.find((l) => l.id === payload.logId);
+        const intern = prev.users.find((u) => u.id === log?.internId);
+        return {
+          ...prev,
+          dailyLogs: prev.dailyLogs.map((l) =>
+            l.id === payload.logId
+              ? {
+                  ...l,
+                  comments: [
+                    ...l.comments,
+                    {
+                      id: `cmt-${Date.now()}`,
+                      logId: l.id,
+                      authorId: session?.user.id ?? "usr-mentor-arif",
+                      authorName: session?.user.fullName ?? "Arif Pratama",
+                      content: trimmed,
+                      createdAtWib,
+                    },
+                  ],
+                }
+              : l
+          ),
+          auditLogs: [
+            makeAudit(
+              session?.user ?? null,
+              "Komentar jurnal",
+              `Jurnal ${formatTanggalPanjang(log?.date ?? APP_CONFIG.SIMULATION_TODAY_WIB)} · ${intern?.internCode ?? "-"}`
+            ),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+      return { ok: true, message: "Komentar berhasil dikirim." };
     },
-    [hydrateFromServer]
+    [session?.user]
   );
-
-  const effectiveDb = useMemo<DatabaseState>(() => {
-    if (readNotifIds.size === 0) return db;
-    return {
-      ...db,
-      notifications: db.notifications.map((n) =>
-        readNotifIds.has(n.id) ? { ...n, isRead: true } : n
-      ),
-    };
-  }, [db, readNotifIds]);
 
   const value = useMemo<AppStoreContextValue>(
     () => ({
-      db: effectiveDb,
+      db,
       session,
       authReady,
-      loadingData,
-      todayWib: db.todayWib ?? EMPTY_DB_STATE.todayWib!,
-      refreshData,
       login,
       logout,
       markNotificationRead,
       markAllNotificationsRead,
       addIntern,
+      updateIntern,
+      deleteIntern,
       inviteMentor,
+      updateMentor,
+      deleteMentor,
       updateInternshipPeriod,
       updatePlacement,
       addFieldAssignment,
       checkFieldConflict,
       transferMentor,
       saveLocation,
+      deleteLocation,
       updateSchedule,
       addHoliday,
       deleteHoliday,
-      getSignedEvidenceUrl,
-      downloadAttendanceXlsx,
+      recordAuditExport,
+      recordEvidenceAccess,
       decideReviewRequest,
       decideLeaveRequest,
       addJournalComment,
     }),
     [
-      effectiveDb,
+      db,
       session,
       authReady,
-      loadingData,
-      db.todayWib,
-      refreshData,
       login,
       logout,
       markNotificationRead,
       markAllNotificationsRead,
       addIntern,
+      updateIntern,
+      deleteIntern,
       inviteMentor,
+      updateMentor,
+      deleteMentor,
       updateInternshipPeriod,
       updatePlacement,
       addFieldAssignment,
       checkFieldConflict,
       transferMentor,
       saveLocation,
+      deleteLocation,
       updateSchedule,
       addHoliday,
       deleteHoliday,
-      getSignedEvidenceUrl,
-      downloadAttendanceXlsx,
+      recordAuditExport,
+      recordEvidenceAccess,
       decideReviewRequest,
       decideLeaveRequest,
       addJournalComment,
     ]
   );
 
-  return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>;
+  return (
+    <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>
+  );
 }
 
 export function useAppStore() {

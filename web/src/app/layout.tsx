@@ -6,7 +6,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Sistem Presensi & Monitoring Magang — PT TIMAH Tbk",
   description:
-    "Portal web Admin dan Mentor untuk pengelolaan presensi, jurnal harian, penempatan, dan pemantauan magang PT TIMAH (Persero) Tbk.",
+    "Portal web Admin HC dan Mentor untuk pengelolaan presensi, jurnal harian, penempatan, dan pemantauan magang PT TIMAH (Persero) Tbk.",
 };
 
 export default function RootLayout({
@@ -32,7 +32,7 @@ export default function RootLayout({
         <AppStoreProvider>
           {children}
           <Toaster
-            position="bottom-right"
+            position="top-center"
             richColors
             toastOptions={{
               className: "font-sans border border-border-default",

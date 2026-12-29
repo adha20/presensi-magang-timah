@@ -1,28 +1,30 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
   Calendar,
   ChevronDown,
-  ChevronRight,
   Clock,
   Download,
+  Eye,
   FileText,
   Plus,
   UserCheck,
-  UsersRound,
+  Users,
 } from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import {
   computeKpiSummary,
   queryAttendanceRows,
 } from "@/services/attendance.service";
+import { APP_CONFIG } from "@/lib/config";
 import {
   formatHariTanggal,
   formatRentangPeriode,
   formatTanggalPanjang,
+  getCurrentDateIsoWib,
 } from "@/lib/utils";
 import { KpiStrip } from "@/components/shared/kpi-strip";
 import { UserAvatar } from "@/components/shared/user-avatar";
@@ -36,11 +38,16 @@ import { AddInternModal } from "@/components/admin/add-intern-modal";
 import { Button } from "@/components/ui/button";
 
 export default function AdminOverviewPage() {
-  const { db, todayWib } = useAppStore();
-  const today = todayWib;
+  const { db } = useAppStore();
+  const today = APP_CONFIG.SIMULATION_TODAY_WIB;
+  const [liveDateIso, setLiveDateIso] = useState<string>(today);
   const [exportOpen, setExportOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [trendRange, setTrendRange] = useState<"10" | "5">("10");
+
+  useEffect(() => {
+    setLiveDateIso(getCurrentDateIsoWib());
+  }, []);
 
   const kpi = useMemo(
     () => computeKpiSummary(db, today, { role: "admin" }),
@@ -91,7 +98,7 @@ export default function AdminOverviewPage() {
             Ringkasan magang
           </h1>
           <p className="mt-1 text-[14px] text-text-secondary">
-            {formatHariTanggal(today)}
+            {formatHariTanggal(liveDateIso)}
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -112,33 +119,33 @@ export default function AdminOverviewPage() {
           {
             label: "Peserta aktif",
             value: kpi.totalScheduled,
-            icon: <UsersRound className="h-5 w-5" />,
-            iconBg: "#EDF4FE",
-            iconColor: "#1654AC",
+            icon: <Users className="h-[22px] w-[22px]" strokeWidth={1.6} />,
+            iconBg: "#F0F5FF",
+            iconColor: "#1B52A4",
             href: "/admin/accounts",
           },
           {
             label: "Hadir hari ini",
             value: kpi.presentToday,
-            icon: <UserCheck className="h-5 w-5" />,
-            iconBg: "#E1F5EB",
+            icon: <UserCheck className="h-[22px] w-[22px]" strokeWidth={1.6} />,
+            iconBg: "#EAF7F1",
             iconColor: "#11735F",
             href: "/admin/reports?status=hadir",
           },
           {
             label: "Izin / sakit",
             value: kpi.leaveOrSickCount,
-            icon: <FileText className="h-5 w-5" />,
-            iconBg: "#E2F7F9",
-            iconColor: "#087180",
+            icon: <FileText className="h-[22px] w-[22px]" strokeWidth={1.6} />,
+            iconBg: "#EAF7F9",
+            iconColor: "#039AA7",
             href: "/admin/reports?status=izin_sakit",
           },
           {
             label: "Kasus terbuka",
             value: kpi.openCasesCount,
-            icon: <Clock className="h-5 w-5" />,
-            iconBg: "#FFF3DB",
-            iconColor: "#915609",
+            icon: <Clock className="h-[22px] w-[22px]" strokeWidth={1.6} />,
+            iconBg: "#FEF5E7",
+            iconColor: "#B76E10",
             href: "/admin/reports/requests",
           },
         ]}
@@ -153,7 +160,7 @@ export default function AdminOverviewPage() {
                 Tren kehadiran
               </h2>
               <p className="mt-0.5 text-[13px] text-text-secondary">
-                Jumlah peserta hadir · {new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(`${today}T00:00:00+07:00`))}
+                Jumlah peserta hadir · Desember 2026
               </p>
             </div>
             <button
@@ -250,7 +257,7 @@ export default function AdminOverviewPage() {
                   </td>
                   <td className="px-4 py-3.5 text-right text-text-subtle">
                     <Link href="/admin/accounts" aria-label="Lihat detail">
-                      <ChevronRight className="h-4 w-4 inline-block" />
+                      <Eye className="h-4 w-4 inline-block" />
                     </Link>
                   </td>
                 </tr>
@@ -267,7 +274,6 @@ export default function AdminOverviewPage() {
         scopeLabel="Semua unit yang diizinkan"
         rows={allTodayRows}
         filenamePrefix="rekap-presensi-admin"
-        filter={{ date: today }}
       />
       <AddInternModal open={addOpen} onOpenChange={setAddOpen} />
     </div>

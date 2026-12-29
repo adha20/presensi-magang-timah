@@ -7,7 +7,7 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
-  ChevronRight,
+  Eye,
   FileText,
   X,
 } from "lucide-react";
@@ -29,13 +29,9 @@ import {
 export default function MentorLeaveDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { db, decideLeaveRequest, getSignedEvidenceUrl } = useAppStore();
+  const { db, decideLeaveRequest, recordEvidenceAccess } = useAppStore();
 
   const [docOpen, setDocOpen] = useState(false);
-  const [signedDocUrl, setSignedDocUrl] = useState<string | null>(null);
-  const [signedDocMime, setSignedDocMime] = useState<string | null>(null);
-  const [loadingDoc, setLoadingDoc] = useState(false);
-  const [docError, setDocError] = useState<string | null>(null);
   const [decisionType, setDecisionType] = useState<
     "approved" | "rejected" | null
   >(null);
@@ -64,38 +60,22 @@ export default function MentorLeaveDetailPage() {
     (d) => d.internId === leave.internId && d.date === leave.startDate
   );
 
-  const handleOpenDoc = async () => {
+  const handleOpenDoc = () => {
+    recordEvidenceAccess(
+      `Lampiran ${leave.attachmentName} · ${intern?.internCode ?? "-"}`
+    );
     setDocOpen(true);
-    setSignedDocUrl(null);
-    setSignedDocMime(leave.attachmentMimeType ?? null);
-    setDocError(null);
-    if (!leave.attachmentEvidenceId) {
-      setDocError("Berkas lampiran tidak tersedia pada pengajuan ini.");
-      return;
-    }
-    setLoadingDoc(true);
-    const res = await getSignedEvidenceUrl(leave.attachmentEvidenceId);
-    setLoadingDoc(false);
-    if (!res.ok || !res.data?.signedUrl) {
-      setDocError(res.ok ? "URL lampiran tidak tersedia." : res.message);
-      return;
-    }
-    setSignedDocUrl(res.data.signedUrl);
-    if (res.data.mimeType) setSignedDocMime(res.data.mimeType);
   };
 
-  const handleDecision = async (
-    decision: "approved" | "rejected",
-    reason: string
-  ) => {
-    const res = await decideLeaveRequest({
+  const handleDecision = (decision: "approved" | "rejected", reason: string) => {
+    const res = decideLeaveRequest({
       leaveId: leave.id,
       decision,
       reason,
     });
     if (!res.ok) {
       toast.error(res.message);
-      return false;
+      return;
     }
     toast.success(
       decision === "approved"
@@ -103,7 +83,6 @@ export default function MentorLeaveDetailPage() {
         : "Pengajuan izin/sakit ditolak."
     );
     router.push("/mentor/leaves");
-    return true;
   };
 
   return (
@@ -203,7 +182,7 @@ export default function MentorLeaveDetailPage() {
             </span>
             <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-action-blue">
               Lihat surat
-              <ChevronRight className="h-4 w-4 text-text-subtle" />
+              <Eye className="h-4 w-4 text-action-blue" />
             </span>
           </button>
         </div>
@@ -275,54 +254,45 @@ export default function MentorLeaveDetailPage() {
         </div>
       </div>
 
-      {/* Modal Bukti Izin Sakit (Signed URL privat, tercatat di audit_logs) */}
+      {/* Modal Bukti Izin Sakit */}
       <Dialog open={docOpen} onOpenChange={setDocOpen}>
-        <DialogContent className="max-w-[560px]">
+        <DialogContent className="max-w-[500px]">
           <DialogHeader>
-            <DialogTitle>Lampiran {leave.leaveType}</DialogTitle>
+            <DialogTitle>Bukti izin sakit</DialogTitle>
           </DialogHeader>
           <div className="px-6 py-5 space-y-4">
-            {loadingDoc ? (
-              <div className="flex h-[240px] items-center justify-center rounded-[12px] border border-border-default bg-surface-subtle text-[13px] text-text-muted">
-                Memuat lampiran privat...
-              </div>
-            ) : signedDocUrl ? (
-              <div className="space-y-3">
-                {signedDocMime?.startsWith("image/") ? (
-                  <div className="rounded-[12px] border border-border-default bg-surface-subtle overflow-hidden">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={signedDocUrl}
-                      alt={leave.attachmentName}
-                      className="max-h-[380px] w-full object-contain bg-black/5"
-                    />
-                  </div>
-                ) : (
-                  <iframe
-                    src={signedDocUrl}
-                    title={leave.attachmentName}
-                    className="h-[360px] w-full rounded-[12px] border border-border-default bg-surface-subtle"
-                  />
-                )}
-                <div className="flex items-center justify-between text-[12px] text-text-secondary">
-                  <span className="truncate font-medium">{leave.attachmentName}</span>
-                  <a
-                    href={signedDocUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-semibold text-action-blue hover:underline shrink-0"
-                  >
-                    Buka di tab baru
-                  </a>
+            <div className="rounded-[12px] border border-border-default bg-surface-subtle p-6 space-y-4">
+              <span className="inline-block rounded-[6px] bg-highlight px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.5px] text-action-blue">
+                LAMPIRAN SIMULASI
+              </span>
+              <h3 className="text-[18px] font-bold text-brand-navy">
+                Surat keterangan sakit
+              </h3>
+              <div className="grid grid-cols-2 gap-3 text-[13px]">
+                <div>
+                  <p className="text-text-muted">Peserta</p>
+                  <p className="font-semibold text-brand-navy">
+                    {intern?.fullName}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-text-muted">Tanggal</p>
+                  <p className="font-semibold text-brand-navy">
+                    {formatTanggalPanjang(leave.startDate)}
+                  </p>
                 </div>
               </div>
-            ) : (
-              <div className="flex h-[160px] items-center justify-center rounded-[12px] border border-border-default bg-status-danger-bg px-4 text-[13px] text-[#c93b2f]">
-                {docError ?? "Lampiran tidak dapat dimuat."}
+              <div className="space-y-2 pt-2">
+                <div className="h-2.5 w-full rounded bg-border-default" />
+                <div className="h-2.5 w-5/6 rounded bg-border-default" />
+                <div className="h-2.5 w-3/4 rounded bg-border-default" />
               </div>
-            )}
+              <p className="text-[11px] text-text-muted pt-2">
+                Contoh tampilan dokumen. Tidak memuat data medis asli.
+              </p>
+            </div>
             <p className="text-center text-[12px] text-text-muted">
-              Akses lampiran Private Storage (berlaku 60 detik) tercatat dalam log audit.
+              Akses lampiran tercatat dalam log audit.
             </p>
           </div>
           <DialogFooter>

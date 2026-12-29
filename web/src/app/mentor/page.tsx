@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
-  ChevronRight,
   ClipboardList,
   Clock,
   Download,
+  Eye,
   UserCheck,
   UsersRound,
 } from "lucide-react";
@@ -17,7 +17,11 @@ import {
   queryAttendanceRows,
 } from "@/services/attendance.service";
 import { APP_CONFIG } from "@/lib/config";
-import { formatHariTanggal, formatJamTitik } from "@/lib/utils";
+import {
+  formatHariTanggal,
+  formatJamTitik,
+  getCurrentDateIsoWib,
+} from "@/lib/utils";
 import { KpiStrip } from "@/components/shared/kpi-strip";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { DailyStatusBadge } from "@/components/shared/status-badge";
@@ -25,13 +29,18 @@ import { ExportExcelModal } from "@/components/shared/export-excel-modal";
 import { Button } from "@/components/ui/button";
 
 export default function MentorOverviewPage() {
-  const { db, session, todayWib } = useAppStore();
-  const today = todayWib;
-  const mentorId = session?.user.id ?? "";
+  const { db, session } = useAppStore();
+  const today = APP_CONFIG.SIMULATION_TODAY_WIB;
+  const mentorId = session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
   const mentorUser = db.users.find((u) => u.id === mentorId);
   const unit = db.units.find((u) => u.id === mentorUser?.unitId);
 
+  const [liveDateIso, setLiveDateIso] = useState<string>(today);
   const [exportOpen, setExportOpen] = useState(false);
+
+  useEffect(() => {
+    setLiveDateIso(getCurrentDateIsoWib());
+  }, []);
 
   const kpi = useMemo(
     () => computeKpiSummary(db, today, { role: "mentor", mentorId }),
@@ -95,7 +104,7 @@ export default function MentorOverviewPage() {
             Ringkasan bimbingan
           </h1>
           <p className="mt-1 text-[14px] text-text-secondary">
-            {formatHariTanggal(today)} &nbsp;/&nbsp; {unit?.name ?? "-"}
+            {formatHariTanggal(liveDateIso)} &nbsp;/&nbsp; {unit?.name ?? "Non-ERP"}
           </p>
         </div>
         <Button onClick={() => setExportOpen(true)}>
@@ -183,7 +192,7 @@ export default function MentorOverviewPage() {
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-action-blue">
                       Tinjau
-                      <ChevronRight className="h-4 w-4 text-text-subtle" />
+                      <Eye className="h-4 w-4 text-action-blue" />
                     </span>
                   </div>
                 </Link>
@@ -235,7 +244,7 @@ export default function MentorOverviewPage() {
           <div className="mt-6 pt-4 border-t border-border-default">
             <Link
               href="/mentor/journals"
-              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-brand-navy hover:text-action-blue"
+              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-action-blue hover:text-brand-navy hover:underline"
             >
               Buka jurnal harian
               <ArrowRight className="h-4 w-4" />
@@ -252,7 +261,7 @@ export default function MentorOverviewPage() {
           </h2>
           <Link
             href="/mentor/interns"
-            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-brand-navy hover:text-action-blue"
+            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-action-blue hover:text-brand-navy hover:underline"
           >
             Lihat semua
             <ArrowRight className="h-4 w-4" />
@@ -289,9 +298,9 @@ export default function MentorOverviewPage() {
                     </Link>
                   </td>
                   <td className="px-4 py-3.5 text-text-primary">
-                    {r.location.region && r.location.region !== "-"
-                      ? `${r.location.name}, ${r.location.region}`
-                      : r.location.name}
+                    {r.location.id === "loc-kantor-pusat"
+                      ? r.location.name
+                      : `${r.location.name}, ${r.location.region}`}
                   </td>
                   <td
                     className={`px-4 py-3.5 tabular-nums ${
@@ -315,7 +324,7 @@ export default function MentorOverviewPage() {
                   </td>
                   <td className="px-4 py-3.5 text-right text-text-subtle">
                     <Link href="/mentor/interns" aria-label="Detail presensi">
-                      <ChevronRight className="h-4 w-4 inline-block" />
+                      <Eye className="h-4 w-4 inline-block" />
                     </Link>
                   </td>
                 </tr>
@@ -332,7 +341,6 @@ export default function MentorOverviewPage() {
         scopeLabel={`Bimbingan ${mentorUser?.fullName ?? "Mentor"} · ${unit?.name ?? ""}`}
         rows={rows}
         filenamePrefix="rekap-presensi-mentor"
-        filter={{ date: today, mentorId }}
       />
     </div>
   );

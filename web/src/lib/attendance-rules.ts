@@ -4,17 +4,51 @@ import {
   type WorkSchedule,
 } from "@/types/domain";
 
+export const FRIDAY_SCHEDULE_OVERRIDE = {
+  checkInTime: "08:00",
+  checkOutTime: "17:00",
+} as const;
+
+/**
+ * Mengembalikan jadwal efektif untuk tanggal tertentu.
+ * Khusus hari Jumat berlaku jam masuk 08.00 WIB dan pulang 17.00 WIB.
+ */
+export function getEffectiveScheduleForDate(
+  isoDate: string,
+  schedule: Pick<WorkSchedule, "checkInTime" | "checkOutTime" | "toleranceMinutes">
+): Pick<WorkSchedule, "checkInTime" | "checkOutTime" | "toleranceMinutes"> {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (!y || !m || !d) return schedule;
+  const day = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 5 = Jumat
+  if (day === 5) {
+    return {
+      ...schedule,
+      checkInTime: FRIDAY_SCHEDULE_OVERRIDE.checkInTime,
+      checkOutTime: FRIDAY_SCHEDULE_OVERRIDE.checkOutTime,
+    };
+  }
+  return schedule;
+}
+
 /**
  * Menghitung menit keterlambatan sesuai PROJECT_CONTEXT.md §7:
  * max(0, ceil((jam_masuk_efektif - (jam_masuk_jadwal + toleransi)) / 60 detik))
+ * Jika isoDate diberikan dan jatuh pada hari Jumat, otomatis memakai jam masuk 08.00 WIB.
  */
 export function calculateLateMinutes(
   effectiveInTime: string | null | undefined,
-  schedule: Pick<WorkSchedule, "checkInTime" | "toleranceMinutes">
+  schedule: Pick<WorkSchedule, "checkInTime" | "toleranceMinutes">,
+  isoDate?: string
 ): number {
   if (!effectiveInTime) return 0;
+  const effectiveCheckIn = isoDate
+    ? getEffectiveScheduleForDate(isoDate, {
+        ...schedule,
+        checkOutTime: "17:00",
+      }).checkInTime
+    : schedule.checkInTime;
   const [inH, inM] = effectiveInTime.split(":").map(Number);
-  const [schH, schM] = schedule.checkInTime.split(":").map(Number);
+  const [schH, schM] = effectiveCheckIn.split(":").map(Number);
   if ([inH, inM, schH, schM].some((n) => Number.isNaN(n))) return 0;
 
   const effectiveSec = inH * 3600 + inM * 60;
@@ -136,10 +170,6 @@ export function getDailyStatusLabel(status: DailyStatus): string {
       return "Tidak terjadwal";
     case "menunggu_tinjauan":
       return "Ditinjau";
-    case "izin_disetujui":
-      return "Izin disetujui";
-    case "sakit_disetujui":
-      return "Sakit disetujui";
     case "lengkap":
       return "Lengkap";
     case "perlu_perbaikan":

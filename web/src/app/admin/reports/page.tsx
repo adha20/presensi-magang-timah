@@ -5,14 +5,19 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   Calendar,
-  ChevronRight,
+  ChevronDown,
+  Eye,
   Download,
   ListFilter,
   X,
 } from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { queryAttendanceRows } from "@/services/attendance.service";
-import { STATUS_FILTER_OPTIONS } from "@/lib/constants";
+import { APP_CONFIG } from "@/lib/config";
+import {
+  AVAILABLE_SIMULATION_DATES,
+  STATUS_FILTER_OPTIONS,
+} from "@/lib/constants";
 import { formatJamTitik, formatTanggalPendek } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { DailyStatusBadge } from "@/components/shared/status-badge";
@@ -24,10 +29,10 @@ import type { AttendanceFilter } from "@/types/domain";
 
 function AdminReportsInner() {
   const searchParams = useSearchParams();
-  const { db, todayWib } = useAppStore();
+  const { db } = useAppStore();
 
   const [filter, setFilter] = useState<AttendanceFilter>({
-    date: todayWib,
+    date: APP_CONFIG.SIMULATION_TODAY_WIB,
     unitId: "all",
     mentorId: "all",
     locationId: "all",
@@ -90,7 +95,7 @@ function AdminReportsInner() {
 
   const resetFilters = () => {
     setFilter({
-      date: todayWib,
+      date: APP_CONFIG.SIMULATION_TODAY_WIB,
       unitId: "all",
       mentorId: "all",
       locationId: "all",
@@ -112,7 +117,10 @@ function AdminReportsInner() {
         </div>
         <div className="flex items-center gap-2.5">
           <Button asChild>
-            <Link href="/admin/reports/requests">Pantau Pengajuan</Link>
+            <Link href="/admin/reports/requests">
+              <Eye className="h-4 w-4" />
+              Lihat Pengajuan
+            </Link>
           </Button>
           <Button disabled={rows.length === 0} onClick={() => setExportOpen(true)}>
             <Download className="h-4 w-4" />
@@ -127,18 +135,22 @@ function AdminReportsInner() {
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative">
               <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-              <input
-                type="date"
+              <select
                 value={filter.date}
                 onChange={(e) => {
-                  if (e.target.value) {
-                    setFilter((f) => ({ ...f, date: e.target.value }));
-                    setPage(1);
-                  }
+                  setFilter((f) => ({ ...f, date: e.target.value }));
+                  setPage(1);
                 }}
                 aria-label="Pilih tanggal rekap"
-                className="h-[38px] rounded-[8px] border border-border-control bg-white pl-9 pr-3 text-[13px] font-medium text-brand-navy focus:outline-none focus:border-brand-teal cursor-pointer"
-              />
+                className="h-[38px] appearance-none rounded-[8px] border border-border-control bg-white pl-9 pr-8 text-[13px] font-medium text-brand-navy focus:outline-none focus:border-brand-teal cursor-pointer"
+              >
+                {AVAILABLE_SIMULATION_DATES.map((d) => (
+                  <option key={d.value} value={d.value}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
             </div>
 
             <Button
@@ -177,13 +189,12 @@ function AdminReportsInner() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-border-default text-[12px] font-medium text-text-secondary">
-                <th className="px-6 py-3 font-medium">Nama peserta</th>
-                <th className="px-4 py-3 font-medium">Lokasi</th>
-                <th className="px-4 py-3 font-medium">Masuk</th>
-                <th className="px-4 py-3 font-medium">Pulang</th>
-                <th className="px-4 py-3 font-medium">Jurnal</th>
-                <th className="px-4 py-3 font-medium">Status harian</th>
-                <th className="w-10 px-4 py-3" />
+                <th className="w-[26%] pl-6 pr-4 py-3 font-medium">Nama peserta</th>
+                <th className="w-[20%] px-4 py-3 font-medium">Lokasi</th>
+                <th className="w-[12%] px-4 py-3 font-medium">Masuk</th>
+                <th className="w-[12%] px-4 py-3 font-medium">Pulang</th>
+                <th className="w-[14%] px-4 py-3 font-medium">Jurnal</th>
+                <th className="w-[16%] pl-4 pr-6 py-3 font-medium text-left">Status harian</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-default text-[14px]">
@@ -206,9 +217,9 @@ function AdminReportsInner() {
                     </div>
                   </td>
                   <td className="px-4 py-3.5 text-text-primary">
-                    {r.location.region && r.location.region !== "-"
-                      ? `${r.location.name}, ${r.location.region}`
-                      : r.location.name}
+                    {r.location.id === "loc-kantor-pusat"
+                      ? r.location.name
+                      : `${r.location.name}, ${r.location.region}`}
                   </td>
                   <td
                     className={`px-4 py-3.5 font-medium tabular-nums ${
@@ -238,22 +249,18 @@ function AdminReportsInner() {
                       <span className="text-text-muted">Belum diisi</span>
                     )}
                   </td>
-                  <td className="px-4 py-3.5">
+                  <td className="pl-4 pr-6 py-3.5 text-left">
                     <DailyStatusBadge
                       status={r.day.dailyStatus}
                       leaveStatus={r.day.leaveStatus}
                       leaveRequestStatus={r.day.leaveRequestStatus}
-                      isCorrected={r.day.isCorrected}
                     />
-                  </td>
-                  <td className="px-4 py-3.5 text-right text-text-subtle">
-                    <ChevronRight className="h-4 w-4 inline-block" />
                   </td>
                 </tr>
               ))}
               {pagedRows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-6 py-14 text-center">
+                  <td colSpan={6} className="px-6 py-14 text-center">
                     <p className="text-[14px] font-medium text-brand-navy">
                       Tidak ada data presensi pada filter yang dipilih.
                     </p>
@@ -306,7 +313,6 @@ function AdminReportsInner() {
         scopeLabel={`Filter aktif · ${formatTanggalPendek(filter.date)}`}
         rows={rows}
         filenamePrefix="rekap-presensi-admin"
-        filter={filter}
       />
     </div>
   );

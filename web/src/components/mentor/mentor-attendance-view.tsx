@@ -3,10 +3,21 @@
 import React, { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Calendar, ChevronRight, Download, ListFilter, X } from "lucide-react";
+import {
+  Calendar,
+  ChevronDown,
+  Download,
+  Eye,
+  ListFilter,
+  X,
+} from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { queryAttendanceRows } from "@/services/attendance.service";
-import { STATUS_FILTER_OPTIONS } from "@/lib/constants";
+import { APP_CONFIG } from "@/lib/config";
+import {
+  AVAILABLE_SIMULATION_DATES,
+  STATUS_FILTER_OPTIONS,
+} from "@/lib/constants";
 import {
   formatJamTitik,
   formatTanggalPanjang,
@@ -33,13 +44,14 @@ function MentorAttendanceTable({
   title: string;
 }) {
   const searchParams = useSearchParams();
-  const { db, session, todayWib } = useAppStore();
-  const mentorId = session?.user.id ?? "";
+  const { db, session } = useAppStore();
+  const mentorId =
+    session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
   const mentor = db.users.find((u) => u.id === mentorId);
   const unit = db.units.find((u) => u.id === mentor?.unitId);
 
   const [filter, setFilter] = useState<AttendanceFilter>({
-    date: todayWib,
+    date: APP_CONFIG.SIMULATION_TODAY_WIB,
     locationId: "all",
     status: searchParams.get("status") ?? "all",
   });
@@ -76,7 +88,7 @@ function MentorAttendanceTable({
 
   const resetFilter = () =>
     setFilter({
-      date: todayWib,
+      date: APP_CONFIG.SIMULATION_TODAY_WIB,
       locationId: "all",
       status: "all",
     });
@@ -89,7 +101,7 @@ function MentorAttendanceTable({
             {title}
           </h1>
           <p className="mt-1 text-[14px] text-text-secondary">
-            {unit?.name ?? "-"} &nbsp;/&nbsp; {mentor?.fullName ?? session?.user.fullName ?? "-"}
+            {unit?.name ?? "Non-ERP"} &nbsp;/&nbsp; {mentor?.fullName ?? "Arif Pratama"}
           </p>
         </div>
         <Button disabled={rows.length === 0} onClick={() => setExportOpen(true)}>
@@ -103,17 +115,21 @@ function MentorAttendanceTable({
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative">
               <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-              <input
-                type="date"
+              <select
                 value={filter.date}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    setFilter((f) => ({ ...f, date: e.target.value }));
-                  }
-                }}
+                onChange={(e) =>
+                  setFilter((f) => ({ ...f, date: e.target.value }))
+                }
                 aria-label="Pilih tanggal"
-                className="h-[38px] rounded-[8px] border border-border-control bg-white pl-9 pr-3 text-[13px] font-medium text-brand-navy focus:outline-none focus:border-brand-teal cursor-pointer"
-              />
+                className="h-[38px] appearance-none rounded-[8px] border border-border-control bg-white pl-9 pr-8 text-[13px] font-medium text-brand-navy focus:outline-none focus:border-brand-teal cursor-pointer"
+              >
+                {AVAILABLE_SIMULATION_DATES.map((d) => (
+                  <option key={d.value} value={d.value}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
             </div>
 
             <Button
@@ -178,9 +194,9 @@ function MentorAttendanceTable({
                     </div>
                   </td>
                   <td className="px-4 py-3.5 text-text-primary">
-                    {r.location.region && r.location.region !== "-"
-                      ? `${r.location.name}, ${r.location.region}`
-                      : r.location.name}
+                    {r.location.id === "loc-kantor-pusat"
+                      ? r.location.name
+                      : `${r.location.name}, ${r.location.region}`}
                   </td>
                   <td
                     className={`px-4 py-3.5 tabular-nums ${
@@ -217,7 +233,7 @@ function MentorAttendanceTable({
                     />
                   </td>
                   <td className="px-4 py-3.5 text-right text-text-subtle">
-                    <ChevronRight className="h-4 w-4 inline-block" />
+                    <Eye className="h-4 w-4 inline-block" />
                   </td>
                 </tr>
               ))}
@@ -297,9 +313,7 @@ function MentorAttendanceTable({
                   <div>
                     <p className="text-text-muted">Lokasi</p>
                     <p className="mt-0.5 font-semibold text-brand-navy">
-                      {selectedRow.location.region && selectedRow.location.region !== "-"
-                        ? `${selectedRow.location.name}, ${selectedRow.location.region}`
-                        : selectedRow.location.name}
+                      {selectedRow.location.name}, {selectedRow.location.region}
                     </p>
                   </div>
                   <div>
@@ -383,7 +397,6 @@ function MentorAttendanceTable({
         scopeLabel={`Bimbingan ${mentor?.fullName ?? "Mentor"} · ${formatTanggalPendek(filter.date)}`}
         rows={rows}
         filenamePrefix="rekap-presensi-mentor"
-        filter={{ ...filter, mentorId }}
       />
     </div>
   );

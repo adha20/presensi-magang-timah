@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -67,7 +67,7 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
   const [logoutOpen, setLogoutOpen] = useState(false);
 
   // Hitung badge dinamis untuk Mentor dari single source of truth
-  const mentorId = session?.user.id ?? "";
+  const mentorId = session?.user.id ?? "usr-mentor-arif";
   const pendingReviewCount = db.reviewRequests.filter(
     (r) => r.status === "pending" && r.mentorId === mentorId
   ).length;
@@ -96,8 +96,6 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
                 label: "Daftar wajah",
                 href: "/admin/face-enrollment",
                 icon: ScanFace,
-                badge: "P2",
-                badgeTone: "teal" as const,
               },
             ]
           : []),
@@ -159,36 +157,26 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
   const displayUser =
     session?.user.role === role
       ? session.user
-      : null;
+      : role === "admin"
+      ? db.users.find((u) => u.role === "admin")!
+      : db.users.find((u) => u.id === "usr-mentor-arif")!;
 
-  const userUnit = displayUser ? db.units.find((u) => u.id === displayUser.unitId) : undefined;
-
-  useEffect(() => {
-    if (!authReady) return;
-    if (!session) {
-      router.replace("/login");
-    } else if (session.user.role !== role) {
-      router.replace(session.user.role === "admin" ? "/admin" : "/mentor");
-    }
-  }, [authReady, role, router, session]);
+  const userUnit = db.units.find((u) => u.id === displayUser.unitId);
 
   const isNavActive = (item: NavItem) => {
     if (item.exact) return pathname === item.href;
     return pathname === item.href || pathname.startsWith(`${item.href}/`);
   };
 
-  const handleConfirmLogout = async () => {
-    await logout();
+  const handleConfirmLogout = () => {
+    logout();
     setLogoutOpen(false);
-    router.replace("/login");
+    router.push("/login");
   };
 
-  if (!authReady || !session || session.user.role !== role) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-app-bg text-[14px] text-text-muted">
-        Memuat portal {role === "admin" ? "Admin" : "Mentor"}...
-      </div>
-    );
+  // Biarkan render mulus bahkan sebelum localStorage terbaca (menghindari flicker)
+  if (!authReady) {
+    return <div className="min-h-screen bg-app-bg" />;
   }
 
   return (
@@ -294,20 +282,20 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
         <div className="relative z-10 border-t border-sidebar-divider px-4 py-4">
           <div className="flex items-center gap-3">
             <UserAvatar
-              name={displayUser?.fullName ?? (role === "admin" ? "Admin" : "Mentor")}
-              seed={displayUser?.id ?? role}
+              name={displayUser.fullName}
+              seed={displayUser.id}
               className="border border-white/15"
             />
             {sidebarOpen && (
               <>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-semibold text-white">
-                    {displayUser?.fullName ?? (role === "admin" ? "Admin" : "Mentor")}
+                    {displayUser.fullName}
                   </p>
                   <p className="truncate text-[11px] text-text-on-dark-muted">
                     {role === "admin"
                       ? "Admin"
-                      : `Mentor · ${userUnit?.name ?? "-"}`}
+                      : `Mentor · ${userUnit?.name ?? "Non-ERP"}`}
                   </p>
                 </div>
                 <button
@@ -383,58 +371,55 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
 
       {/* Modal Notifikasi */}
       <Dialog open={notifOpen} onOpenChange={setNotifOpen}>
-        <DialogContent className="max-w-[500px]">
+        <DialogContent className="max-w-[520px]">
           <DialogHeader>
-            <div className="flex items-center justify-between pr-2">
-              <DialogTitle>Notifikasi</DialogTitle>
-              {unreadCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => markAllNotificationsRead(role)}
-                  className="text-[12px] font-semibold text-brand-teal hover:underline cursor-pointer"
-                >
-                  Tandai semua dibaca
-                </button>
-              )}
-            </div>
+            <DialogTitle>Notifikasi</DialogTitle>
           </DialogHeader>
-          <div className="divide-y divide-border-default max-h-[380px] overflow-y-auto">
+          <div className="divide-y divide-border-default max-h-[420px] overflow-y-auto">
             {roleNotifications.length === 0 ? (
               <p className="px-6 py-10 text-center text-[14px] text-text-muted">
                 Tidak ada notifikasi baru.
               </p>
             ) : (
-              roleNotifications.map((n) => (
-                <Link
-                  key={n.id}
-                  href={n.href}
-                  onClick={() => {
-                    markNotificationRead(n.id);
-                    setNotifOpen(false);
-                  }}
-                  className={cn(
-                    "flex items-start justify-between gap-3 px-6 py-4 hover:bg-surface-subtle transition-colors",
-                    !n.isRead && "bg-highlight/45"
-                  )}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      {!n.isRead && (
-                        <span className="h-2 w-2 rounded-full bg-brand-teal shrink-0" />
-                      )}
-                      <p className="text-[14px] font-semibold text-brand-navy truncate">
-                        {n.title}
-                      </p>
+              roleNotifications.map((n) => {
+                const NotifIcon = n.href.includes("/requests") || n.href.includes("/reviews")
+                  ? ClipboardList
+                  : n.href.includes("/schedules")
+                  ? CalendarDays
+                  : n.href.includes("/placements") || n.href.includes("/locations")
+                  ? MapPin
+                  : n.href.includes("/leaves")
+                  ? FileText
+                  : Bell;
+
+                return (
+                  <Link
+                    key={n.id}
+                    href={n.href}
+                    onClick={() => {
+                      markNotificationRead(n.id);
+                      setNotifOpen(false);
+                    }}
+                    className="flex items-center justify-between gap-4 px-6 py-5 bg-white hover:bg-surface-subtle transition-colors"
+                  >
+                    <div className="flex items-center gap-4 min-w-0">
+                      <NotifIcon
+                        className="h-[22px] w-[22px] shrink-0 text-action-blue"
+                        strokeWidth={1.75}
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[15px] font-bold leading-[21px] text-brand-navy truncate">
+                          {n.title}
+                        </p>
+                        <p className="mt-0.5 text-[14px] leading-[20px] text-text-secondary truncate">
+                          {n.description}
+                        </p>
+                      </div>
                     </div>
-                    <p className="mt-0.5 text-[13px] text-text-secondary">
-                      {n.description}
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-medium text-text-subtle whitespace-nowrap">
-                    {n.createdAtLabel}
-                  </span>
-                </Link>
-              ))
+                    <ChevronRight className="h-[18px] w-[18px] shrink-0 text-text-subtle" />
+                  </Link>
+                );
+              })
             )}
           </div>
         </DialogContent>

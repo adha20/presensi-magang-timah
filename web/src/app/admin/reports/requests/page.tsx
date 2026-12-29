@@ -107,11 +107,11 @@ export default function AdminRequestsMonitorPage() {
 
         <div className="px-6 py-4 border-t border-border-default">
           <Link
-            href="/admin"
+            href="/admin/reports"
             className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-action-blue hover:underline"
           >
             <ArrowLeft className="h-4 w-4" />
-            Kembali ke ringkasan
+            Kembali ke rekap presensi
           </Link>
         </div>
       </div>

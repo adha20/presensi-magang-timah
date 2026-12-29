@@ -1,17 +1,22 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Calendar,
-  ChevronRight,
+  CheckCircle2,
   ContactRound,
+  Eye,
+  EyeOff,
+  Pencil,
   Plus,
   Search,
+  Trash2,
   UserRoundPlus,
 } from "lucide-react";
-import { toast } from "sonner";
+import type { AccountAccessStatus, UserProfile } from "@/types/domain";
 import { useAppStore } from "@/components/providers/app-store-provider";
+import { APP_CONFIG } from "@/lib/config";
 import {
   formatRentangPeriode,
   formatRentangPeriodePanjang,
@@ -41,7 +46,15 @@ import {
 } from "@/components/ui/select";
 
 export default function AdminAccountsPage() {
-  const { db, todayWib, inviteMentor, updateInternshipPeriod } = useAppStore();
+  const {
+    db,
+    inviteMentor,
+    updateInternshipPeriod,
+    updateIntern,
+    updateMentor,
+    deleteIntern,
+    deleteMentor,
+  } = useAppStore();
   const [tab, setTab] = useState<"intern" | "mentor">("intern");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -51,26 +64,44 @@ export default function AdminAccountsPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [detailInternId, setDetailInternId] = useState<string | null>(null);
   const [editPeriodId, setEditPeriodId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    name: string;
+    role: "intern" | "mentor";
+    codeOrEmail: string;
+  } | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [successDialog, setSuccessDialog] = useState<{
+    title: string;
+    description: string;
+  } | null>(null);
 
   // Invite mentor state
-  const [mentorName, setMentorName] = useState("");
-  const [mentorEmail, setMentorEmail] = useState("");
+  const [mentorName, setMentorName] = useState("Rizki Saputra");
+  const [mentorEmail, setMentorEmail] = useState("rizki.baru@timah.example");
+  const [mentorUnit, setMentorUnit] = useState(db.units[0]?.id ?? "unit-non-erp");
   const [mentorPassword, setMentorPassword] = useState("");
-  const [mentorUnit, setMentorUnit] = useState(db.units[0]?.id ?? "");
-  const [submittingInvite, setSubmittingInvite] = useState(false);
+  const [showMentorPassword, setShowMentorPassword] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
   // Edit period state
   const [editStart, setEditStart] = useState("");
   const [editEnd, setEditEnd] = useState("");
-  const [submittingPeriod, setSubmittingPeriod] = useState(false);
   const [periodError, setPeriodError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!mentorUnit && db.units[0]?.id) {
-      setMentorUnit(db.units[0].id);
-    }
-  }, [db.units, mentorUnit]);
+  // Edit account state
+  const [editAccountTarget, setEditAccountTarget] = useState<UserProfile | null>(
+    null
+  );
+  const [editAccName, setEditAccName] = useState("");
+  const [editAccEmail, setEditAccEmail] = useState("");
+  const [editAccCode, setEditAccCode] = useState("");
+  const [editAccUnit, setEditAccUnit] = useState("");
+  const [editAccStatus, setEditAccStatus] =
+    useState<AccountAccessStatus>("aktif");
+  const [editAccPassword, setEditAccPassword] = useState("");
+  const [showEditAccPassword, setShowEditAccPassword] = useState(false);
+  const [editAccError, setEditAccError] = useState<string | null>(null);
 
   const interns = useMemo(() => {
     const unitMap = new Map(db.units.map((u) => [u.id, u]));
@@ -84,7 +115,8 @@ export default function AdminAccountsPage() {
         const mentor = ip ? userMap.get(ip.mentorId) : undefined;
         const unit = unitMap.get(u.unitId);
         const todayAtt = db.attendanceDays.find(
-          (d) => d.internId === u.id && d.date === todayWib
+          (d) =>
+            d.internId === u.id && d.date === APP_CONFIG.SIMULATION_TODAY_WIB
         );
         const todayLoc = locMap.get(
           todayAtt?.locationId ?? ip?.baseLocationId ?? ""
@@ -139,40 +171,115 @@ export default function AdminAccountsPage() {
     setPeriodError(null);
   };
 
-  const handleSavePeriod = async (e: React.FormEvent) => {
+  const handleSavePeriod = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editPeriodId) return;
-    setSubmittingPeriod(true);
-    const res = await updateInternshipPeriod(editPeriodId, editStart, editEnd);
-    setSubmittingPeriod(false);
+    const res = updateInternshipPeriod(editPeriodId, editStart, editEnd);
     if (!res.ok) {
       setPeriodError(res.message);
       return;
     }
-    toast.success("Periode magang berhasil diperbarui.");
     setEditPeriodId(null);
+    setSuccessDialog({
+      title: "Periode diperbarui",
+      description: "Periode magang peserta berhasil diperbarui.",
+    });
   };
 
-  const handleInviteMentor = async (e: React.FormEvent) => {
+  const handleInviteMentor = (e: React.FormEvent) => {
     e.preventDefault();
     setInviteError(null);
-    setSubmittingInvite(true);
-    const res = await inviteMentor({
+    const res = inviteMentor({
       fullName: mentorName,
       email: mentorEmail,
-      password: mentorPassword,
       unitId: mentorUnit,
+      password: mentorPassword,
     });
-    setSubmittingInvite(false);
     if (!res.ok) {
       setInviteError(res.message);
       return;
     }
-    toast.success("Akun mentor berhasil dibuat.");
+    const createdMentorName = mentorName.trim();
     setInviteOpen(false);
     setMentorName("");
     setMentorEmail("");
     setMentorPassword("");
+    setShowMentorPassword(false);
+    setSuccessDialog({
+      title: "Akun mentor dibuat",
+      description: `Akun mentor untuk ${createdMentorName} berhasil ditambahkan.`,
+    });
+  };
+
+  const openEditAccount = (user: UserProfile) => {
+    setEditAccountTarget(user);
+    setEditAccName(user.fullName);
+    setEditAccEmail(user.email);
+    setEditAccCode(user.internCode ?? "");
+    setEditAccUnit(user.unitId);
+    setEditAccStatus(user.accessStatus);
+    setEditAccPassword("");
+    setShowEditAccPassword(false);
+    setEditAccError(null);
+  };
+
+  const handleSaveAccount = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editAccountTarget) return;
+    setEditAccError(null);
+    const res =
+      editAccountTarget.role === "intern"
+        ? updateIntern({
+            internId: editAccountTarget.id,
+            fullName: editAccName,
+            email: editAccEmail,
+            unitId: editAccUnit,
+            internCode: editAccCode,
+            accessStatus: editAccStatus,
+            newPassword: editAccPassword || undefined,
+          })
+        : updateMentor({
+            mentorId: editAccountTarget.id,
+            fullName: editAccName,
+            email: editAccEmail,
+            unitId: editAccUnit,
+            accessStatus: editAccStatus,
+            newPassword: editAccPassword || undefined,
+          });
+    if (!res.ok) {
+      setEditAccError(res.message);
+      return;
+    }
+    setEditAccountTarget(null);
+    setSuccessDialog({
+      title: "Akun diperbarui",
+      description: res.message ?? "Data akun berhasil diperbarui.",
+    });
+  };
+
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return;
+    setDeleteError(null);
+    const res =
+      deleteTarget.role === "intern"
+        ? deleteIntern(deleteTarget.id)
+        : deleteMentor(deleteTarget.id);
+    if (!res.ok) {
+      setDeleteError(res.message);
+      return;
+    }
+    const removedName = deleteTarget.name;
+    const removedRole = deleteTarget.role;
+    setDeleteTarget(null);
+    if (removedRole === "intern") {
+      const remaining = interns.length - 1;
+      const maxPage = Math.max(1, Math.ceil(remaining / pageSize));
+      if (page > maxPage) setPage(maxPage);
+    }
+    setSuccessDialog({
+      title: `Akun ${removedRole === "intern" ? "peserta" : "mentor"} dihapus`,
+      description: `Akun ${removedName} berhasil dihapus dari daftar.`,
+    });
   };
 
   return (
@@ -318,15 +425,43 @@ export default function AdminAccountsPage() {
                     <td className="px-4 py-3.5">
                       <AccessStatusBadge status={user.accessStatus} />
                     </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setDetailInternId(user.id)}
-                        className="p-1 text-text-subtle hover:text-brand-navy cursor-pointer"
-                        aria-label={`Detail ${user.fullName}`}
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
+                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditAccount(user)}
+                          className="p-1.5 rounded-[6px] text-text-subtle hover:bg-highlight hover:text-action-blue transition-colors cursor-pointer"
+                          aria-label={`Edit ${user.fullName}`}
+                          title="Edit akun peserta"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget({
+                              id: user.id,
+                              name: user.fullName,
+                              role: "intern",
+                              codeOrEmail: user.internCode ?? user.email,
+                            });
+                          }}
+                          className="p-1.5 rounded-[6px] text-text-subtle hover:bg-status-danger-bg hover:text-[#c93b2f] transition-colors cursor-pointer"
+                          aria-label={`Hapus ${user.fullName}`}
+                          title="Hapus akun peserta"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDetailInternId(user.id)}
+                          className="p-1.5 text-text-subtle hover:text-brand-navy cursor-pointer"
+                          aria-label={`Detail ${user.fullName}`}
+                        >
+                          <Eye className="h-4 w-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -366,6 +501,7 @@ export default function AdminAccountsPage() {
                   <th className="px-4 py-3 font-medium">Email</th>
                   <th className="px-4 py-3 font-medium">Peserta</th>
                   <th className="px-4 py-3 font-medium">Akses</th>
+                  <th className="w-24 px-4 py-3 text-right font-medium">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-default text-[14px]">
@@ -393,6 +529,36 @@ export default function AdminAccountsPage() {
                     </td>
                     <td className="px-4 py-3.5">
                       <AccessStatusBadge status={user.accessStatus} />
+                    </td>
+                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditAccount(user)}
+                          className="p-1.5 rounded-[6px] text-text-subtle hover:bg-highlight hover:text-action-blue transition-colors cursor-pointer"
+                          aria-label={`Edit ${user.fullName}`}
+                          title="Edit akun mentor"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget({
+                              id: user.id,
+                              name: user.fullName,
+                              role: "mentor",
+                              codeOrEmail: user.email,
+                            });
+                          }}
+                          className="p-1.5 rounded-[6px] text-text-subtle hover:bg-status-danger-bg hover:text-[#c93b2f] transition-colors cursor-pointer"
+                          aria-label={`Hapus ${user.fullName}`}
+                          title="Hapus akun mentor"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -573,14 +739,11 @@ export default function AdminAccountsPage() {
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={submittingPeriod}
                   onClick={() => setEditPeriodId(null)}
                 >
                   Batal
                 </Button>
-                <Button type="submit" disabled={submittingPeriod}>
-                  {submittingPeriod ? "Menyimpan..." : "Simpan perubahan"}
-                </Button>
+                <Button type="submit">Simpan perubahan</Button>
               </DialogFooter>
             </form>
           )}
@@ -621,15 +784,30 @@ export default function AdminAccountsPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="im-password">Kata sandi awal</Label>
-                <Input
-                  id="im-password"
-                  type="password"
-                  minLength={8}
-                  value={mentorPassword}
-                  onChange={(e) => setMentorPassword(e.target.value)}
-                  placeholder="Minimal 8 karakter"
-                  required
-                />
+                <div className="relative">
+                  <Input
+                    id="im-password"
+                    type={showMentorPassword ? "text" : "password"}
+                    value={mentorPassword}
+                    onChange={(e) => setMentorPassword(e.target.value)}
+                    placeholder="Minimal 8 karakter"
+                    className="pr-11"
+                    required
+                    minLength={8}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowMentorPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-brand-navy cursor-pointer"
+                    aria-label={showMentorPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
+                  >
+                    {showMentorPassword ? (
+                      <EyeOff className="h-[18px] w-[18px]" />
+                    ) : (
+                      <Eye className="h-[18px] w-[18px]" />
+                    )}
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
@@ -662,16 +840,236 @@ export default function AdminAccountsPage() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={submittingInvite}
                 onClick={() => setInviteOpen(false)}
               >
                 Batal
               </Button>
-              <Button type="submit" disabled={submittingInvite}>
-                {submittingInvite ? "Menyimpan..." : "Buat akun mentor"}
-              </Button>
+              <Button type="submit">Kirim undangan</Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Edit Akun Peserta / Mentor */}
+      <Dialog
+        open={Boolean(editAccountTarget)}
+        onOpenChange={(v) => {
+          if (!v) {
+            setEditAccountTarget(null);
+            setEditAccError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-[500px]">
+          {editAccountTarget && (
+            <form onSubmit={handleSaveAccount}>
+              <DialogHeader>
+                <DialogTitle>
+                  Edit akun{" "}
+                  {editAccountTarget.role === "intern" ? "peserta" : "mentor"}
+                </DialogTitle>
+              </DialogHeader>
+              <div className="px-6 py-5 space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="ea-name">Nama lengkap</Label>
+                  <Input
+                    id="ea-name"
+                    value={editAccName}
+                    onChange={(e) => setEditAccName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ea-email">Email</Label>
+                  <Input
+                    id="ea-email"
+                    type="email"
+                    value={editAccEmail}
+                    onChange={(e) => setEditAccEmail(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="ea-password">Kata sandi baru (opsional)</Label>
+                  <div className="relative">
+                    <Input
+                      id="ea-password"
+                      type={showEditAccPassword ? "text" : "password"}
+                      value={editAccPassword}
+                      onChange={(e) => setEditAccPassword(e.target.value)}
+                      placeholder="Kosongkan jika tidak ingin mengubah"
+                      className="pr-11"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditAccPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-brand-navy cursor-pointer"
+                      aria-label={showEditAccPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
+                    >
+                      {showEditAccPassword ? (
+                        <EyeOff className="h-[18px] w-[18px]" />
+                      ) : (
+                        <Eye className="h-[18px] w-[18px]" />
+                      )}
+                    </button>
+                  </div>
+                  <p className="text-[12px] text-text-muted">
+                    Minimal 8 karakter jika diisi. Kata sandi lama tidak ditampilkan dan tidak dicatat pada log audit.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {editAccountTarget.role === "intern" && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="ea-code">Nomor peserta</Label>
+                      <Input
+                        id="ea-code"
+                        value={editAccCode}
+                        onChange={(e) => setEditAccCode(e.target.value)}
+                        required
+                      />
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    <Label>Unit kerja</Label>
+                    <Select value={editAccUnit} onValueChange={setEditAccUnit}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {db.units.map((u) => (
+                          <SelectItem key={u.id} value={u.id}>
+                            {u.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Status akses</Label>
+                    <Select
+                      value={editAccStatus}
+                      onValueChange={(v) =>
+                        setEditAccStatus(v as AccountAccessStatus)
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="aktif">Aktif</SelectItem>
+                        <SelectItem value="kelonggaran">Kelonggaran</SelectItem>
+                        <SelectItem value="hanya_baca">Hanya baca</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                {editAccError && (
+                  <p className="rounded-[8px] bg-status-danger-bg px-3.5 py-2.5 text-[13px] font-medium text-[#c93b2f]">
+                    {editAccError}
+                  </p>
+                )}
+              </div>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setEditAccountTarget(null);
+                    setEditAccError(null);
+                  }}
+                >
+                  Batal
+                </Button>
+                <Button type="submit">Simpan perubahan</Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Konfirmasi Hapus Akun */}
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(v) => {
+          if (!v) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-[460px]">
+          {deleteTarget && (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  Hapus akun {deleteTarget.role === "intern" ? "peserta" : "mentor"}?
+                </DialogTitle>
+              </DialogHeader>
+              <div className="px-6 py-5 space-y-4">
+                <p className="text-[14px] leading-[22px] text-text-secondary">
+                  Akun{" "}
+                  <span className="font-semibold text-brand-navy">
+                    {deleteTarget.name}
+                  </span>{" "}
+                  ({deleteTarget.codeOrEmail}) akan dihapus dari daftar{" "}
+                  {deleteTarget.role === "intern" ? "peserta magang" : "mentor"} dan dicatat pada log audit.
+                </p>
+                {deleteError && (
+                  <p className="rounded-[8px] bg-status-danger-bg px-3.5 py-2.5 text-[13px] font-medium text-[#c93b2f]">
+                    {deleteError}
+                  </p>
+                )}
+              </div>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setDeleteTarget(null);
+                    setDeleteError(null);
+                  }}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={handleConfirmDelete}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Hapus akun
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Pop-up Berhasil (di tengah layar) */}
+      <Dialog
+        open={Boolean(successDialog)}
+        onOpenChange={(v) => !v && setSuccessDialog(null)}
+      >
+        <DialogContent className="max-w-[440px]">
+          {successDialog && (
+            <div className="px-8 py-9 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-status-success-bg text-status-success">
+                <CheckCircle2 className="h-7 w-7" />
+              </div>
+              <DialogTitle className="mt-4 text-[19px] font-bold text-brand-navy">
+                {successDialog.title}
+              </DialogTitle>
+              <p className="mt-1.5 text-[14px] leading-[21px] text-text-secondary">
+                {successDialog.description}
+              </p>
+              <Button
+                className="mt-6 min-w-[150px]"
+                onClick={() => setSuccessDialog(null)}
+              >
+                Kembali ke daftar
+              </Button>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

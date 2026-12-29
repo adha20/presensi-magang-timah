@@ -21,39 +21,33 @@ export default function LoginPage() {
   const router = useRouter();
   const { login } = useAppStore();
 
-  const [email, setEmail] = useState("admin@timah-demo.local");
-  const [password, setPassword] = useState("DemoPassword123!");
+  const [email, setEmail] = useState("dina.lestari@timah.example");
+  const [password, setPassword] = useState("password123");
   const [showPassword, setShowPassword] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [forgotOpen, setForgotOpen] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    setSubmitting(true);
-    try {
-      const res = await login(email, password);
-      if (!res.ok) {
-        setErrorMsg(res.message);
-        return;
-      }
-      if (res.data) {
-        router.replace(getHomePathForRole(res.data.user.role));
-      }
-    } finally {
-      setSubmitting(false);
+    const res = login(email, password);
+    if (!res.ok) {
+      setErrorMsg(res.message);
+      return;
+    }
+    if (res.data) {
+      router.push(getHomePathForRole(res.data.user.role));
     }
   };
 
   const fillDemo = (role: "admin" | "mentor") => {
     setErrorMsg(null);
     if (role === "admin") {
-      setEmail("admin@timah-demo.local");
+      setEmail("dina.lestari@timah.example");
     } else {
-      setEmail("mentor@timah-demo.local");
+      setEmail("arif@timah.example");
     }
-    setPassword("DemoPassword123!");
+    setPassword("password123");
   };
 
   return (
@@ -181,15 +175,15 @@ export default function LoginPage() {
               </button>
             </div>
 
-            <Button type="submit" size="lg" disabled={submitting} className="h-[50px] w-full">
-              {submitting ? "Memeriksa akun..." : errorMsg ? "Coba lagi" : "Masuk"}
+            <Button type="submit" size="lg" className="h-[50px] w-full">
+              {errorMsg ? "Coba lagi" : "Masuk"}
               <ArrowRight className="h-[18px] w-[18px]" />
             </Button>
           </form>
 
           <div className="mt-8 border-t border-border-default pt-5">
             <p className="text-[12px] font-medium text-text-muted mb-2.5">
-              Akun simulasi demo (kata sandi: <code className="font-semibold text-text-primary">DemoPassword123!</code>)
+              Akun simulasi demo (kata sandi: <code className="font-semibold text-text-primary">password123</code>)
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -197,14 +191,14 @@ export default function LoginPage() {
                 onClick={() => fillDemo("admin")}
                 className="rounded-[7px] border border-border-control bg-white px-3 py-1.5 text-[12px] font-semibold text-brand-navy hover:bg-surface-subtle cursor-pointer"
               >
-                Admin · admin@timah-demo.local
+                Admin HC · Dina Lestari
               </button>
               <button
                 type="button"
                 onClick={() => fillDemo("mentor")}
                 className="rounded-[7px] border border-border-control bg-white px-3 py-1.5 text-[12px] font-semibold text-brand-teal hover:bg-surface-subtle cursor-pointer"
               >
-                Mentor · mentor@timah-demo.local
+                Mentor · Arif Pratama
               </button>
             </div>
           </div>
@@ -223,7 +217,7 @@ export default function LoginPage() {
           </DialogHeader>
           <div className="px-6 py-6">
             <p className="text-[14px] leading-[22px] text-text-secondary">
-              Hubungi admin di unitmu untuk meminta pengaturan ulang kata sandi akun portal. Pendaftaran publik dan pemulihan mandiri ditutup demi keamanan data magang.
+              Hubungi admin Human Capital di unitmu untuk meminta pengaturan ulang kata sandi akun portal. Pendaftaran publik dan pemulihan mandiri ditutup demi keamanan data magang.
             </p>
           </div>
           <DialogFooter>

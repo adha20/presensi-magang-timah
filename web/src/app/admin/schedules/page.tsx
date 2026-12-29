@@ -1,12 +1,16 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ChevronRight, Clock, Info, Pencil, Plus, Timer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { DAY_LABELS } from "@/lib/constants";
-import { getOnTimeLimitHHMM } from "@/lib/attendance-rules";
+import {
+  FRIDAY_SCHEDULE_OVERRIDE,
+  getOnTimeLimitHHMM,
+} from "@/lib/attendance-rules";
 import { formatJamTitik, formatTanggalPendek } from "@/lib/utils";
+import { APP_CONFIG } from "@/lib/config";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,62 +23,22 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
-function buildMonthCells(anchorIso: string): Array<{ day: number; iso: string; inMonth: boolean }> {
-  const [yStr, mStr] = anchorIso.split("-");
-  const year = Number(yStr) || 2026;
-  const monthIdx = (Number(mStr) || 12) - 1;
-  const firstDay = new Date(Date.UTC(year, monthIdx, 1));
-  const lastDay = new Date(Date.UTC(year, monthIdx + 1, 0));
-  const firstIsoWeekday = ((firstDay.getUTCDay() + 6) % 7) + 1;
-  const cells: Array<{ day: number; iso: string; inMonth: boolean }> = [];
-  for (let i = firstIsoWeekday - 1; i > 0; i--) {
-    const dt = new Date(Date.UTC(year, monthIdx, 1 - i));
-    cells.push({
-      day: dt.getUTCDate(),
-      iso: dt.toISOString().slice(0, 10),
-      inMonth: false,
-    });
-  }
-  for (let d = 1; d <= lastDay.getUTCDate(); d++) {
-    const dt = new Date(Date.UTC(year, monthIdx, d));
-    cells.push({
-      day: d,
-      iso: dt.toISOString().slice(0, 10),
-      inMonth: true,
-    });
-  }
-  while (cells.length % 7 !== 0) {
-    const nextOffset =
-      cells.length - (firstIsoWeekday - 1) - lastDay.getUTCDate() + 1;
-    const dt = new Date(Date.UTC(year, monthIdx + 1, nextOffset));
-    cells.push({
-      day: dt.getUTCDate(),
-      iso: dt.toISOString().slice(0, 10),
-      inMonth: false,
-    });
-  }
-  return cells;
-}
+// Kalender Desember 2026 (Mulai Selasa 1 Des 2026 -> Senin 30 Nov)
+const DEC_2026_CELLS: Array<{ day: number; iso: string; inMonth: boolean }> = [
+  { day: 30, iso: "2026-11-30", inMonth: false },
+  ...Array.from({ length: 31 }, (_, i) => ({
+    day: i + 1,
+    iso: `2026-12-${String(i + 1).padStart(2, "0")}`,
+    inMonth: true,
+  })),
+  { day: 1, iso: "2027-01-01", inMonth: false },
+  { day: 2, iso: "2027-01-02", inMonth: false },
+  { day: 3, iso: "2027-01-03", inMonth: false },
+];
 
 export default function AdminSchedulesPage() {
-  const { db, todayWib, updateSchedule, addHoliday, deleteHoliday } = useAppStore();
-  const currentSchedule = db.schedules[0] ?? {
-    unitId: db.units[0]?.id ?? "",
-    workDays: [1, 2, 3, 4, 5],
-    checkInTime: "08:00",
-    checkOutTime: "17:00",
-    toleranceMinutes: 10,
-  };
-
-  const monthCells = useMemo(() => buildMonthCells(todayWib), [todayWib]);
-  const monthLabel = useMemo(() => {
-    const formatted = new Intl.DateTimeFormat("id-ID", {
-      month: "long",
-      year: "numeric",
-      timeZone: "Asia/Jakarta",
-    }).format(new Date(`${todayWib}T00:00:00+07:00`));
-    return formatted.charAt(0).toUpperCase() + formatted.slice(1);
-  }, [todayWib]);
+  const { db, updateSchedule, addHoliday, deleteHoliday } = useAppStore();
+  const currentSchedule = db.schedules[0];
 
   const [editOpen, setEditOpen] = useState(false);
   const [checkIn, setCheckIn] = useState(currentSchedule.checkInTime);
@@ -83,29 +47,12 @@ export default function AdminSchedulesPage() {
     String(currentSchedule.toleranceMinutes)
   );
   const [workDays, setWorkDays] = useState<number[]>(currentSchedule.workDays);
-  const [submittingSched, setSubmittingSched] = useState(false);
   const [schedError, setSchedError] = useState<string | null>(null);
 
   const [holidayOpen, setHolidayOpen] = useState(false);
   const [holName, setHolName] = useState("");
-  const [holDate, setHolDate] = useState(todayWib);
-  const [submittingHol, setSubmittingHol] = useState(false);
+  const [holDate, setHolDate] = useState("2027-01-01");
   const [holError, setHolError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!editOpen) {
-      setCheckIn(currentSchedule.checkInTime);
-      setCheckOut(currentSchedule.checkOutTime);
-      setTolerance(String(currentSchedule.toleranceMinutes));
-      setWorkDays(currentSchedule.workDays);
-    }
-  }, [
-    editOpen,
-    currentSchedule.checkInTime,
-    currentSchedule.checkOutTime,
-    currentSchedule.toleranceMinutes,
-    currentSchedule.workDays,
-  ]);
 
   const holidayDateSet = useMemo(
     () => new Set(db.holidays.map((h) => h.date)),
@@ -133,18 +80,16 @@ export default function AdminSchedulesPage() {
     setEditOpen(true);
   };
 
-  const handleSaveSchedule = async (e: React.FormEvent) => {
+  const handleSaveSchedule = (e: React.FormEvent) => {
     e.preventDefault();
     setSchedError(null);
-    setSubmittingSched(true);
-    const res = await updateSchedule({
+    const res = updateSchedule({
       unitId: currentSchedule.unitId,
       workDays,
       checkInTime: checkIn,
       checkOutTime: checkOut,
       toleranceMinutes: Number(tolerance),
     });
-    setSubmittingSched(false);
     if (!res.ok) {
       setSchedError(res.message);
       return;
@@ -153,12 +98,10 @@ export default function AdminSchedulesPage() {
     setEditOpen(false);
   };
 
-  const handleAddHoliday = async (e: React.FormEvent) => {
+  const handleAddHoliday = (e: React.FormEvent) => {
     e.preventDefault();
     setHolError(null);
-    setSubmittingHol(true);
-    const res = await addHoliday({ name: holName, date: holDate });
-    setSubmittingHol(false);
+    const res = addHoliday({ name: holName, date: holDate });
     if (!res.ok) {
       setHolError(res.message);
       return;
@@ -166,15 +109,6 @@ export default function AdminSchedulesPage() {
     toast.success("Hari libur berhasil ditambahkan.");
     setHolName("");
     setHolidayOpen(false);
-  };
-
-  const handleDeleteHoliday = async (holidayId: string) => {
-    const res = await deleteHoliday(holidayId);
-    if (!res.ok) {
-      toast.error(res.message);
-      return;
-    }
-    toast.success("Hari libur dihapus.");
   };
 
   return (
@@ -243,17 +177,42 @@ export default function AdminSchedulesPage() {
               </div>
             </div>
 
-            <div className="rounded-[10px] border border-action-blue/15 bg-highlight px-4 py-3.5 flex items-start gap-2.5">
-              <Info className="h-4 w-4 text-action-blue mt-0.5 shrink-0" />
-              <div className="text-[13px] leading-[19px]">
-                <p className="font-semibold text-brand-navy">Batas tepat waktu</p>
-                <p className="text-text-secondary">
-                  Peserta yang masuk hingga pukul{" "}
-                  <span className="font-semibold text-brand-navy tabular-nums">
-                    {onTimeLimit} WIB
-                  </span>{" "}
-                  masih dianggap tepat waktu.
-                </p>
+            <div className="space-y-2.5">
+              <div className="rounded-[10px] border border-action-blue/15 bg-highlight px-4 py-3.5 flex items-start gap-2.5">
+                <Info className="h-4 w-4 text-action-blue mt-0.5 shrink-0" />
+                <div className="text-[13px] leading-[19px]">
+                  <p className="font-semibold text-brand-navy">Batas tepat waktu</p>
+                  <p className="text-text-secondary">
+                    Peserta yang masuk hingga pukul{" "}
+                    <span className="font-semibold text-brand-navy tabular-nums">
+                      {onTimeLimit} WIB
+                    </span>{" "}
+                    masih dianggap tepat waktu.
+                  </p>
+                </div>
+              </div>
+              <div className="rounded-[10px] border border-action-blue/15 bg-highlight px-4 py-3.5 flex items-start gap-2.5">
+                <Info className="h-4 w-4 text-action-blue mt-0.5 shrink-0" />
+                <div className="text-[13px] leading-[19px]">
+                  <p className="font-semibold text-brand-navy">
+                    Jadwal khusus hari Jumat
+                  </p>
+                  <p className="text-text-secondary">
+                    Jam kerja berlaku pukul{" "}
+                    <span className="font-semibold text-brand-navy tabular-nums">
+                      {formatJamTitik(FRIDAY_SCHEDULE_OVERRIDE.checkInTime)} – {formatJamTitik(FRIDAY_SCHEDULE_OVERRIDE.checkOutTime)} WIB
+                    </span>{" "}
+                    (batas tepat waktu{" "}
+                    <span className="font-semibold text-brand-navy tabular-nums">
+                      {getOnTimeLimitHHMM(
+                        FRIDAY_SCHEDULE_OVERRIDE.checkInTime,
+                        currentSchedule.toleranceMinutes
+                      )}{" "}
+                      WIB
+                    </span>
+                    ).
+                  </p>
+                </div>
               </div>
             </div>
           </div>
@@ -270,7 +229,7 @@ export default function AdminSchedulesPage() {
         <div className="xl:col-span-5 rounded-[14px] border border-border-default bg-white p-6 flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-5">
             <h2 className="text-[17px] font-bold text-brand-navy">
-              {monthLabel}
+              Desember 2026
             </h2>
             <Button
               variant="outline"
@@ -291,8 +250,8 @@ export default function AdminSchedulesPage() {
             ))}
           </div>
           <div className="grid grid-cols-7 gap-y-2 text-center text-[13px] font-semibold">
-            {monthCells.map((cell) => {
-              const isToday = cell.iso === todayWib;
+            {DEC_2026_CELLS.map((cell) => {
+              const isToday = cell.iso === APP_CONFIG.SIMULATION_TODAY_WIB;
               const isHoliday = holidayDateSet.has(cell.iso);
               return (
                 <div
@@ -338,7 +297,10 @@ export default function AdminSchedulesPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleDeleteHoliday(h.id)}
+                    onClick={() => {
+                      deleteHoliday(h.id);
+                      toast.success("Hari libur dihapus.");
+                    }}
                     className="p-1 text-text-subtle hover:text-[#c93b2f] cursor-pointer"
                     title="Hapus hari libur"
                   >
@@ -444,14 +406,11 @@ export default function AdminSchedulesPage() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={submittingSched}
                 onClick={() => setEditOpen(false)}
               >
                 Batal
               </Button>
-              <Button type="submit" disabled={submittingSched}>
-                {submittingSched ? "Menyimpan..." : "Simpan"}
-              </Button>
+              <Button type="submit">Simpan</Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -495,14 +454,11 @@ export default function AdminSchedulesPage() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={submittingHol}
                 onClick={() => setHolidayOpen(false)}
               >
                 Batal
               </Button>
-              <Button type="submit" disabled={submittingHol}>
-                {submittingHol ? "Menyimpan..." : "Simpan"}
-              </Button>
+              <Button type="submit">Simpan</Button>
             </DialogFooter>
           </form>
         </DialogContent>
