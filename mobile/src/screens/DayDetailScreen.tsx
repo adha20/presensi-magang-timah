@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import Svg, { Path } from "react-native-svg";
 import {
   ActivityIndicator,
   Image,
@@ -22,7 +23,7 @@ import {
   getDailyStatusBadge,
   resolveEffectiveTimeLabel
 } from "@/utils/format";
-import { InfoBanner, OutlineButton, PrimaryButton, StatusPill } from "@/components/UiPrimitives";
+import { InfoBanner, PrimaryButton } from "@/components/UiPrimitives";
 
 export function DayDetailScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -55,26 +56,79 @@ export function DayDetailScreen() {
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.scroll}>
-        <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Text style={styles.backText}>← Kembali ke riwayat</Text>
-        </TouchableOpacity>
+        <View style={styles.topBar}>
+          <TouchableOpacity
+            onPress={() => navigation.goBack()}
+            style={styles.backButton}
+            accessibilityRole="button"
+            accessibilityLabel="Kembali ke riwayat"
+          >
+            <Svg width={24} height={24} viewBox="0 0 24 24">
+              <Path
+                d="M15 5L8 12L15 19"
+                fill="none"
+                stroke={COLORS.navy}
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+          </TouchableOpacity>
 
-        <View style={styles.headerRow}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.title}>{formatWibDateLong(day.work_date_wib)}</Text>
-            <Text style={styles.subtitle}>{day.location_snapshot_name ?? "Lokasi kerja"}</Text>
-          </View>
-          <StatusPill label={badge.label} fg={badge.fg} bg={badge.bg} />
+          <Text style={styles.pageTitle}>Detail presensi</Text>
         </View>
+
+        
+        <View style={styles.headerRow}>
+          <Text style={styles.title}>
+            {formatWibDateLong(day.work_date_wib)}
+          </Text>
+
+          <View style={styles.statusRow}>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: badge.fg }
+              ]}
+            />
+
+            <Text
+              style={[
+                styles.statusText,
+                { color: badge.fg }
+              ]}
+            >
+              {badge.label}
+            </Text>
+          </View>
+
+          <Text style={styles.subtitle}>
+            {day.location_snapshot_name ?? "Lokasi kerja"}
+          </Text>
+        </View>
+
+        
+<Text style={styles.sectionTitle}>
+  Waktu presensi
+</Text>
 
         <View style={styles.timeRow}>
           <View style={styles.timeBox}>
             <Text style={styles.timeLabel}>Masuk</Text>
-            <Text style={styles.timeVal}>{inTime} WIB</Text>
+
+            <Text style={styles.timeVal}>
+              {inTime} <Text style={styles.timeUnit}>WIB</Text>
+            </Text>
           </View>
+
+          <View style={styles.timeDivider} />
+
           <View style={styles.timeBox}>
             <Text style={styles.timeLabel}>Pulang</Text>
-            <Text style={styles.timeVal}>{outTime} WIB</Text>
+
+            <Text style={styles.timeVal}>
+              {outTime} <Text style={styles.timeUnit}>WIB</Text>
+            </Text>
           </View>
         </View>
 
@@ -143,9 +197,16 @@ export function DayDetailScreen() {
                 return (
                   <View key={ev.id} style={styles.evBox}>
                     <View style={styles.evHeader}>
-                      <Text style={styles.evLabel}>
-                        Foto {ev.event_type === "in" ? "masuk" : "pulang"} ({formatUtcToWibTime(ev.server_time_utc)} WIB)
-                      </Text>
+                      
+                      <View style={styles.evInfo}>
+                        <Text style={styles.evLabel}>
+                          Foto {ev.event_type === "in" ? "masuk" : "pulang"}
+                        </Text>
+
+                        <Text style={styles.evTime}>
+                          {formatUtcToWibTime(ev.server_time_utc)} WIB
+                        </Text>
+                      </View>
                       {!signed && (
                         <TouchableOpacity
                           onPress={() => loadEvidenceSignedUrl(evId)}
@@ -185,77 +246,234 @@ export function DayDetailScreen() {
             />
           )}
 
-        <OutlineButton
-          title="Kembali"
-          onPress={() => navigation.goBack()}
-          style={{ marginTop: 10 }}
-        />
+
       </ScrollView>
     </SafeAreaView>
   );
 }
 
+
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.surface },
-  scroll: { padding: 20, paddingBottom: 36 },
-  backText: { fontSize: 14, fontWeight: "600", color: COLORS.navy, marginBottom: 14 },
-  headerRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    gap: 10,
-    marginBottom: 16
-  },
-  title: { fontSize: 20, fontWeight: "700", color: COLORS.textPrimary },
-  subtitle: { fontSize: 13, color: COLORS.textSecondary, marginTop: 3 },
-  timeRow: { flexDirection: "row", gap: 10, marginBottom: 14 },
-  timeBox: {
+  safe: {
     flex: 1,
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    padding: 12
+    backgroundColor: COLORS.white
   },
-  timeLabel: { fontSize: 12, color: COLORS.textSecondary },
-  timeVal: { fontSize: 16, fontWeight: "700", color: COLORS.textPrimary, marginTop: 2 },
-  card: {
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    padding: 16,
+
+  scroll: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 36
+  },
+
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    marginBottom: 22
+  },
+
+  backButton: {
+    width: 44,
+    minHeight: 44,
+    justifyContent: "center",
+    alignItems: "flex-start"
+  },
+
+  pageTitle: {
+    fontSize: 17,
+    fontWeight: "600",
+    color: COLORS.navy
+  },
+
+  headerRow: {
+    paddingBottom: 18,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    marginBottom: 20
+  },
+
+  title: {
+    fontSize: 23,
+    fontWeight: "700",
+    color: COLORS.navy,
+    lineHeight: 30
+  },
+
+  subtitle: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    lineHeight: 19,
+    marginTop: 8
+  },
+
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 8
+  },
+
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4
+  },
+
+  statusText: {
+    fontSize: 12,
+    fontWeight: "500"
+  },
+
+  sectionTitle: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: COLORS.navy,
+    marginBottom: 12
+  },
+
+  timeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.surface,
+    borderRadius: 8,
     marginBottom: 14
   },
-  cardTitle: { fontSize: 15, fontWeight: "700", color: COLORS.textPrimary, marginBottom: 10 },
-  fieldTitle: { fontSize: 12, fontWeight: "700", color: COLORS.textSecondary, marginTop: 8 },
-  fieldBody: { fontSize: 13.5, color: COLORS.textPrimary, lineHeight: 20, marginTop: 3 },
-  muted: { fontSize: 13, color: COLORS.textSecondary },
+
+  timeBox: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 16,
+    paddingVertical: 16
+  },
+
+  timeDivider: {
+    width: 1,
+    alignSelf: "stretch",
+    marginVertical: 14,
+    backgroundColor: COLORS.border
+  },
+
+  timeLabel: {
+    fontSize: 12,
+    color: COLORS.textSecondary
+  },
+
+  timeVal: {
+    fontSize: 24,
+    fontWeight: "700",
+    color: COLORS.navy,
+    marginTop: 6
+  },
+
+  timeUnit: {
+    fontSize: 11,
+    fontWeight: "400",
+    color: COLORS.textSecondary
+  },
+
+  card: {
+    backgroundColor: COLORS.white,
+    marginTop: 12,
+    marginBottom: 20
+  },
+
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: COLORS.navy,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    marginBottom: 10
+  },
+
+  fieldTitle: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.slate,
+    marginTop: 12
+  },
+
+  fieldBody: {
+    fontSize: 14,
+    color: COLORS.textPrimary,
+    lineHeight: 21,
+    marginTop: 4
+  },
+
+  muted: {
+    fontSize: 13,
+    color: COLORS.textSecondary,
+    lineHeight: 20,
+    paddingVertical: 8
+  },
+
   commentSection: {
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
-    marginTop: 14,
-    paddingTop: 10
+    marginTop: 18,
+    paddingTop: 8
   },
+
   commentBox: {
-    backgroundColor: COLORS.highlight,
-    borderRadius: 10,
-    padding: 10,
+    backgroundColor: COLORS.surface,
+    borderLeftWidth: 2,
+    borderLeftColor: COLORS.teal,
+    borderRadius: 6,
+    padding: 12,
     marginTop: 8
   },
-  commentAuthor: { fontSize: 12, fontWeight: "700", color: COLORS.navy },
-  commentText: { fontSize: 13, color: COLORS.textPrimary, marginTop: 3 },
+
+  commentAuthor: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.navy
+  },
+
+  commentText: {
+    fontSize: 13,
+    color: COLORS.textPrimary,
+    lineHeight: 20,
+    marginTop: 5
+  },
+
   evBox: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    paddingTop: 10,
-    marginTop: 8
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    paddingVertical: 12
   },
+
   evHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center"
+    alignItems: "center",
+    gap: 12,
+    minHeight: 44
   },
-  evLabel: { fontSize: 13, fontWeight: "600", color: COLORS.textPrimary },
-  evImg: { width: "100%", height: 220, borderRadius: 12, marginTop: 10 }
+
+  evInfo: {
+    flex: 1,
+    minWidth: 0
+  },
+
+  evLabel: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.navy
+  },
+
+  evTime: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 4
+  },
+
+  evImg: {
+    width: "100%",
+    height: 220,
+    borderRadius: 8,
+    marginTop: 12
+  }
 });

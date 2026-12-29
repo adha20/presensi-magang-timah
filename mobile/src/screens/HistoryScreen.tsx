@@ -16,7 +16,7 @@ import type { RootStackParamList } from "@/navigation/types";
 import type { AttendanceDayItem, AttendanceListResponse } from "@/types/api";
 import { COLORS } from "@/theme/tokens";
 import { formatDateTile, getDailyStatusBadge, resolveEffectiveTimeLabel } from "@/utils/format";
-import { InfoBanner, StatusPill } from "@/components/UiPrimitives";
+import { InfoBanner } from "@/components/UiPrimitives";
 
 export function HistoryScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -62,12 +62,7 @@ export function HistoryScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Riwayat</Text>
-          <Text style={styles.subtitle}>
-            Kelengkapan: {pct !== null ? `${pct}%` : "Tidak ada jadwal"}
-          </Text>
-        </View>
+        <Text style={styles.title}>Riwayat</Text>
       </View>
 
       {isFrozen && (
@@ -113,31 +108,78 @@ export function HistoryScreen() {
             <Text style={styles.emptyText}>Belum ada catatan presensi pada filter ini.</Text>
           </View>
         }
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const tile = formatDateTile(item.work_date_wib);
+          const monthKey = item.work_date_wib.slice(0, 7);
+
+          const previousMonthKey =
+            index > 0
+              ? visibleItems[index - 1].work_date_wib.slice(0, 7)
+              : null;
+
+          const showMonthHeader = monthKey !== previousMonthKey;
+
+          const monthLabel = new Date(
+            `${monthKey}-01T00:00:00+07:00`
+          ).toLocaleDateString("id-ID", {
+            month: "long",
+            year: "numeric",
+            timeZone: "Asia/Jakarta"
+          });
           const badge = getDailyStatusBadge(item.daily_status);
           const inTime = resolveEffectiveTimeLabel(item.attendance_events, item.effective_in_event_id, "in");
           const outTime = resolveEffectiveTimeLabel(item.attendance_events, item.effective_out_event_id, "out");
 
           return (
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => navigation.navigate("DayDetail", { day: item })}
-              style={styles.rowCard}
-            >
-              <View style={styles.dateBox}>
-                <Text style={styles.dateMonth}>{tile.month}</Text>
-                <Text style={styles.dateDay}>{tile.day}</Text>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowDay}>{tile.weekday}</Text>
-                <Text style={styles.rowTimes}>
-                  {inTime} – {outTime} WIB
-                  {item.location_snapshot_name ? ` • ${item.location_snapshot_name}` : ""}
+            <View>
+              {showMonthHeader && (
+                <Text style={styles.monthHeader}>
+                  {monthLabel}
                 </Text>
-              </View>
-              <StatusPill label={badge.label} fg={badge.fg} bg={badge.bg} />
-            </TouchableOpacity>
+              )}
+
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() =>
+                  navigation.navigate("DayDetail", { day: item })
+                }
+                style={styles.rowCard}
+              >
+                <View style={styles.dateBox}>
+                  <Text style={styles.dateMonth}>
+                    {tile.month}
+                  </Text>
+                  <Text style={styles.dateDay}>
+                    {tile.day}
+                  </Text>
+                </View>
+
+                <View style={styles.rowInfo}>
+                  <Text style={styles.rowDay}>
+                    {tile.weekday}
+                  </Text>
+
+                  <Text style={styles.rowTimes}>
+                    {inTime} {"\u2013"} {outTime} WIB
+                  </Text>
+                </View>
+
+                <View style={styles.statusContainer}>
+                  <Text
+                    style={[
+                      styles.statusText,
+                      { color: badge.fg }
+                    ]}
+                  >
+                    {badge.label}
+                  </Text>
+                </View>
+
+                <Text style={styles.chevron}>
+                  {"\u203A"}
+                </Text>
+              </TouchableOpacity>
+            </View>
           );
         }}
       />
@@ -148,7 +190,7 @@ export function HistoryScreen() {
 const styles = StyleSheet.create({
   safe: {
     flex: 1,
-    backgroundColor: COLORS.surface
+    backgroundColor: COLORS.white
   },
   header: {
     paddingHorizontal: 20,
@@ -156,84 +198,116 @@ const styles = StyleSheet.create({
     paddingBottom: 10
   },
   title: {
-    fontSize: 22,
+    fontSize: 26,
     fontWeight: "700",
-    color: COLORS.textPrimary
+    color: COLORS.navy
   },
   subtitle: {
     fontSize: 13,
     color: COLORS.textSecondary,
     marginTop: 2
   },
+
   tabStrip: {
     flexDirection: "row",
-    paddingHorizontal: 20,
-    gap: 10,
-    marginBottom: 10
+    marginHorizontal: 20,
+    marginBottom: 16,
+    backgroundColor: COLORS.surface,
+    borderRadius: 8,
+    padding: 3
   },
   tabBtn: {
+    flex: 1,
+    minHeight: 38,
     paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.white
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 6
   },
   tabBtnActive: {
-    backgroundColor: COLORS.navy,
-    borderColor: COLORS.navy
+    backgroundColor: COLORS.white
   },
   tabText: {
     fontSize: 13,
-    fontWeight: "600",
-    color: COLORS.textSecondary
+    fontWeight: "500",
+    color: COLORS.slate
   },
   tabTextActive: {
-    color: COLORS.white
+    color: COLORS.navy,
+    fontWeight: "700"
   },
+
   listContent: {
-    padding: 20,
+    paddingHorizontal: 20,
     paddingTop: 6,
-    gap: 10,
     paddingBottom: 32
   },
+  monthHeader: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.navy,
+    marginTop: 8,
+    marginBottom: 10
+  },
+
   rowCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    backgroundColor: COLORS.white,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    padding: 12
+    minHeight: 72,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    backgroundColor: COLORS.white
   },
   dateBox: {
-    width: 46,
-    height: 46,
-    borderRadius: 10,
-    backgroundColor: COLORS.navy,
+    width: 52,
+    minHeight: 46,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
+    borderRightWidth: 1,
+    borderRightColor: COLORS.border,
+    paddingRight: 8
   },
   dateMonth: {
-    fontSize: 9.5,
-    fontWeight: "700",
-    color: COLORS.gold
+    fontSize: 11,
+    fontWeight: "500",
+    color: COLORS.slate
   },
   dateDay: {
-    fontSize: 17,
+    fontSize: 23,
     fontWeight: "700",
-    color: COLORS.white
+    color: COLORS.navy,
+    marginTop: 1
+  },
+  rowInfo: {
+    flex: 1,
+    minWidth: 0,
+    paddingLeft: 14,
+    paddingRight: 8
   },
   rowDay: {
-    fontSize: 14.5,
-    fontWeight: "700",
-    color: COLORS.textPrimary
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.navy
   },
   rowTimes: {
     fontSize: 12,
     color: COLORS.textSecondary,
-    marginTop: 2
+    marginTop: 4
+  },
+  statusContainer: {
+    maxWidth: "36%",
+    alignItems: "flex-end"
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: "500",
+    textAlign: "right"
+  },
+  chevron: {
+    fontSize: 23,
+    color: COLORS.slate,
+    marginLeft: 10
   },
   emptyBox: {
     paddingVertical: 40,
