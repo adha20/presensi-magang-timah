@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, CalendarCheck, CheckCircle2, Loader2, MapPin } from "lucide-react";
 import { toast } from "sonner";
@@ -42,18 +42,41 @@ function PlacementsInner() {
     [db.users]
   );
 
+  const requestedInternId = searchParams.get("internId") ?? "";
+  const requestedStartDate = searchParams.get("startDate") ?? "";
+  const requestedEndDate = searchParams.get("endDate") ?? "";
+  const appliedRequestedInternRef = useRef<string>("");
+
   const [tab, setTab] = useState<"base" | "field">(
     searchParams.get("tab") === "field" ? "field" : "base"
   );
   const [selectedInternId, setSelectedInternId] = useState(
-    interns[0]?.id ?? ""
+    requestedInternId || (interns[0]?.id ?? "")
   );
 
   useEffect(() => {
+    if (
+      requestedInternId &&
+      appliedRequestedInternRef.current !== requestedInternId &&
+      interns.some((u) => u.id === requestedInternId)
+    ) {
+      appliedRequestedInternRef.current = requestedInternId;
+      setSelectedInternId(requestedInternId);
+    }
+  }, [requestedInternId, interns]);
+
+  useEffect(() => {
+    if (
+      requestedInternId &&
+      appliedRequestedInternRef.current !== requestedInternId &&
+      !interns.some((u) => u.id === requestedInternId)
+    ) {
+      return;
+    }
     if ((!selectedInternId || !interns.some((u) => u.id === selectedInternId)) && interns[0]) {
       setSelectedInternId(interns[0].id);
     }
-  }, [interns, selectedInternId]);
+  }, [interns, selectedInternId, requestedInternId]);
 
   const selectedIntern = interns.find((u) => u.id === selectedInternId);
   const selectedIp = db.internships.find((i) => i.internId === selectedInternId);
@@ -91,13 +114,20 @@ function PlacementsInner() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!selectedIp) return;
-    setUnitId(selectedIp.unitId);
-    setMentorId(selectedIp.mentorId);
-    setBaseLocationId(selectedIp.baseLocationId);
-    setStartDate(selectedIp.startDate);
-    setEndDate(selectedIp.endDate);
-  }, [selectedIp]);
+    if (selectedIp) {
+      setUnitId(selectedIp.unitId);
+      setMentorId(selectedIp.mentorId);
+      setBaseLocationId(selectedIp.baseLocationId);
+      setStartDate(selectedIp.startDate);
+      setEndDate(selectedIp.endDate);
+      return;
+    }
+    if (selectedIntern && selectedIntern.id === requestedInternId) {
+      if (selectedIntern.unitId) setUnitId(selectedIntern.unitId);
+      if (requestedStartDate) setStartDate(requestedStartDate);
+      if (requestedEndDate) setEndDate(requestedEndDate);
+    }
+  }, [selectedIp, selectedIntern, requestedInternId, requestedStartDate, requestedEndDate]);
 
   const baseLocObj = db.locations.find(
     (l) => l.id === (selectedIp?.baseLocationId ?? baseLocationId)

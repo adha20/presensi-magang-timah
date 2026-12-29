@@ -13,14 +13,39 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useAppStore } from "@/components/providers/app-store-provider";
+
+function generateNextInternCode(
+  users: Array<{ role: string; internCode?: string }>
+): string {
+  const existingCodes = new Set(
+    users
+      .map((u) => u.internCode?.trim().toUpperCase())
+      .filter((code): code is string => Boolean(code))
+  );
+
+  let maxNum = 0;
+  for (const code of existingCodes) {
+    const match = /^MG-(\d+)$/.exec(code);
+    if (match) {
+      const parsed = Number.parseInt(match[1], 10);
+      if (parsed > maxNum) maxNum = parsed;
+    }
+  }
+
+  let nextNum =
+    maxNum > 0
+      ? maxNum + 1
+      : users.filter((u) => u.role === "intern").length + 1;
+
+  let candidate = `MG-${String(nextNum).padStart(3, "0")}`;
+  while (existingCodes.has(candidate)) {
+    nextNum += 1;
+    candidate = `MG-${String(nextNum).padStart(3, "0")}`;
+  }
+
+  return candidate;
+}
 
 export function AddInternModal({
   open,
@@ -29,27 +54,17 @@ export function AddInternModal({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { db, addIntern } = useAppStore();
-  const nextNum = db.users.filter((u) => u.role === "intern").length + 1;
+  const { db, session, addIntern } = useAppStore();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [unitId, setUnitId] = useState(db.units[0]?.id ?? "");
-
-  React.useEffect(() => {
-    if ((!unitId || !db.units.some((u) => u.id === unitId)) && db.units[0]) {
-      setUnitId(db.units[0].id);
-    }
-  }, [db.units, unitId]);
-  const [internCode, setInternCode] = useState(
-    `MG-${String(nextNum).padStart(3, "0")}`
-  );
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [startDate, setStartDate] = useState("2026-12-01");
   const [endDate, setEndDate] = useState("2026-12-31");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdName, setCreatedName] = useState<string | null>(null);
+  const [createdInternId, setCreatedInternId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const reset = () => {
@@ -59,14 +74,14 @@ export function AddInternModal({
     setShowPassword(false);
     setErrorMsg(null);
     setCreatedName(null);
+    setCreatedInternId(null);
     setSubmitting(false);
   };
 
   const handleFillDemo = () => {
-    const code = `MG-${String(db.users.filter((u) => u.role === "intern").length + 1).padStart(3, "0")}`;
+    const code = generateNextInternCode(db.users);
     setFullName("Siti Rahmawati");
     setEmail(`siti.${code.toLowerCase()}@magang.example`);
-    setInternCode(code);
     setPassword("Timah2026!");
     setStartDate("2026-12-01");
     setEndDate("2027-01-31");
@@ -76,13 +91,19 @@ export function AddInternModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    const resolvedUnitId =
+      db.units.find((u) => u.id === session?.user.unitId)?.id ??
+      db.units[0]?.id ??
+      "";
+    const resolvedInternCode = generateNextInternCode(db.users);
+
     setSubmitting(true);
     try {
       const res = await addIntern({
         fullName,
         email,
-        unitId,
-        internCode,
+        unitId: resolvedUnitId,
+        internCode: resolvedInternCode,
         password,
         startDate,
         endDate,
@@ -91,6 +112,7 @@ export function AddInternModal({
         setErrorMsg(res.message);
         return;
       }
+      setCreatedInternId(res.data?.internId ?? null);
       setCreatedName(fullName.trim());
     } finally {
       setSubmitting(false);
@@ -123,7 +145,19 @@ export function AddInternModal({
                 Kembali ke daftar
               </Button>
               <Button asChild onClick={() => handleClose(false)}>
-                <Link href="/admin/placements">Atur penempatan</Link>
+                <Link
+                  href={
+                    createdInternId
+                      ? `/admin/placements?${new URLSearchParams({
+                          internId: createdInternId,
+                          startDate,
+                          endDate,
+                        }).toString()}`
+                      : "/admin/placements"
+                  }
+                >
+                  Atur penempatan
+                </Link>
               </Button>
             </div>
           </div>
@@ -185,31 +219,6 @@ export function AddInternModal({
                       )}
                     </button>
                   </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Unit kerja</Label>
-                  <Select value={unitId} onValueChange={setUnitId}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Pilih unit kerja" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {db.units.map((u) => (
-                        <SelectItem key={u.id} value={u.id}>
-                          {u.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="add-code">Nomor peserta</Label>
-                  <Input
-                    id="add-code"
-                    value={internCode}
-                    onChange={(e) => setInternCode(e.target.value)}
-                    placeholder="MG-027"
-                    required
-                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="add-start">Tanggal mulai</Label>

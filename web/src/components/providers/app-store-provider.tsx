@@ -54,7 +54,7 @@ interface AppStoreContextValue {
     baseLocationId?: string;
     startDate: string;
     endDate: string;
-  }) => Promise<ActionResult>;
+  }) => Promise<ActionResult<{ internId: string }>>;
   updateIntern: (payload: {
     internId: string;
     fullName: string;
@@ -326,7 +326,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       baseLocationId?: string;
       startDate: string;
       endDate: string;
-    }): Promise<ActionResult> =>
+    }): Promise<ActionResult<{ internId: string }>> =>
       runMutation(async () => {
         try {
           const created = await apiRequest<{ user: { id: string } }>("/api/v1/admin/users", {
@@ -354,7 +354,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             });
           }
           await hydrateFromServer();
-          return { ok: true, message: "Akun peserta berhasil dibuat." };
+          return {
+            ok: true,
+            data: { internId: created.user.id },
+            message: "Akun peserta berhasil dibuat.",
+          };
         } catch (err) {
           return toErrorResult(err);
         }

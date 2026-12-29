@@ -1,7 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, ScanFace, TriangleAlert, Upload } from "lucide-react";
+import {
+  Camera,
+  CameraOff,
+  CheckCircle2,
+  Loader2,
+  RotateCcw,
+  ScanFace,
+  TriangleAlert,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { apiFormRequest, apiRequest, ApiClientError } from "@/lib/web-api-adapter";
@@ -61,13 +69,130 @@ export default function AdminFaceEnrollmentPage() {
   const [consentRecorded, setConsentRecorded] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [migrationPending, setMigrationPending] = useState(false);
   const [enrollments, setEnrollments] = useState<FaceEnrollmentRecord[]>([]);
   const [capabilities, setCapabilities] = useState<FaceCapabilities | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+    setCameraStarting(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (cameraActive && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play().catch(() => {
+        // Autoplay ditangani browser
+      });
+    }
+  }, [cameraActive]);
+
+  const startCamera = useCallback(async () => {
+    setCameraError(null);
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setCameraError(
+        "Browser tidak mendukung akses kamera. Gunakan browser modern melalui localhost atau HTTPS."
+      );
+      return;
+    }
+
+    stopCamera();
+    setSelectedFile(null);
+    setCameraStarting(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: "user",
+          width: { ideal: 1280, min: 480 },
+          height: { ideal: 720, min: 360 },
+        },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraActive(true);
+    } catch (err) {
+      const domErr = err as DOMException;
+      let msg = "Gagal mengakses kamera perangkat.";
+      if (domErr?.name === "NotAllowedError" || domErr?.name === "PermissionDeniedError") {
+        msg = "Izin kamera ditolak. Aktifkan izin kamera pada browser lalu coba lagi.";
+      } else if (domErr?.name === "NotFoundError" || domErr?.name === "DevicesNotFoundError") {
+        msg = "Kamera tidak ditemukan pada perangkat ini.";
+      } else if (domErr?.name === "NotReadableError" || domErr?.name === "TrackStartError") {
+        msg = "Kamera sedang digunakan oleh aplikasi lain.";
+      }
+      setCameraError(msg);
+      toast.error(msg);
+    } finally {
+      setCameraStarting(false);
+    }
+  }, [stopCamera]);
+
+  const capturePhoto = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      toast.error("Kamera belum siap. Tunggu sebentar lalu coba lagi.");
+      return;
+    }
+
+    const srcW = video.videoWidth;
+    const srcH = video.videoHeight;
+    const minDim = Math.min(srcW, srcH);
+    const scale = minDim < 320 ? 320 / minDim : 1;
+    const targetW = Math.round(srcW * scale);
+    const targetH = Math.round(srcH * scale);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      toast.error("Gagal memproses gambar dari kamera.");
+      return;
+    }
+    ctx.drawImage(video, 0, 0, targetW, targetH);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/jpeg", 0.9)
+    );
+    if (!blob) {
+      toast.error("Gagal menghasilkan foto JPEG dari kamera.");
+      return;
+    }
+
+    const file = new File([blob], `face-${Date.now()}.jpg`, {
+      type: "image/jpeg",
+    });
+    setSelectedFile(file);
+    setCameraError(null);
+    stopCamera();
+  }, [stopCamera]);
 
   useEffect(() => {
     if (!internId && interns.length > 0) {
@@ -115,6 +240,10 @@ export default function AdminFaceEnrollmentPage() {
       toast.error("Pilih peserta magang terlebih dahulu.");
       return;
     }
+    if (!selectedFile) {
+      toast.error("Ambil foto wajah melalui kamera terlebih dahulu.");
+      return;
+    }
     if (!consentRecorded) {
       toast.error("Konfirmasi persetujuan privasi peserta wajib dicentang terlebih dahulu.");
       return;
@@ -123,35 +252,23 @@ export default function AdminFaceEnrollmentPage() {
   };
 
   const handleSubmitEnrollment = async () => {
-    if (!internId || !consentRecorded) return;
+    if (!internId || !consentRecorded || !selectedFile) return;
     setSubmitting(true);
     try {
-      let res: { enrollment: FaceEnrollmentRecord; message: string };
-      if (selectedFile) {
-        const form = new FormData();
-        form.append("internId", internId);
-        form.append("consentRecorded", "true");
-        form.append("photo", selectedFile);
-        res = await apiFormRequest<{ enrollment: FaceEnrollmentRecord; message: string }>(
-          "/api/v1/admin/face-enrollment",
-          form,
-          "POST"
-        );
-      } else {
-        res = await apiRequest<{ enrollment: FaceEnrollmentRecord; message: string }>(
-          "/api/v1/admin/face-enrollment",
-          {
-            method: "POST",
-            body: { internId, consentRecorded: true },
-          }
-        );
-      }
+      const form = new FormData();
+      form.append("internId", internId);
+      form.append("consentRecorded", "true");
+      form.append("photo", selectedFile);
+      const res = await apiFormRequest<{ enrollment: FaceEnrollmentRecord; message: string }>(
+        "/api/v1/admin/face-enrollment",
+        form,
+        "POST"
+      );
 
       setPreviewOpen(false);
       setDoneMessage(res.message || "Pendaftaran wajah peserta berhasil dicatat.");
       setSelectedFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      toast.success("Data pendaftaran wajah tersimpan.");
+      stopCamera();
       await loadEnrollments();
     } catch (err) {
       const msg = err instanceof ApiClientError ? err.message : (err as Error).message;
@@ -175,7 +292,7 @@ export default function AdminFaceEnrollmentPage() {
             Pendaftaran wajah
           </h1>
           <p className="mt-1 text-[14px] text-text-secondary">
-            Tahap lanjutan P2 · Mendukung ekstraksi Face++ via FastAPI atau mode simulasi aman sebelum aktivasi biometrik penuh.
+            Tahap lanjutan P2 · Ambil foto wajah peserta langsung melalui kamera perangkat.
           </p>
         </div>
         {capabilities && (
@@ -202,7 +319,15 @@ export default function AdminFaceEnrollmentPage() {
 
             <div className="space-y-1.5">
               <Label>Peserta</Label>
-              <Select value={internId} onValueChange={setInternId}>
+              <Select
+                value={internId}
+                onValueChange={(nextId) => {
+                  setInternId(nextId);
+                  setSelectedFile(null);
+                  setCameraError(null);
+                  stopCamera();
+                }}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder="Pilih peserta magang..." />
                 </SelectTrigger>
@@ -239,35 +364,6 @@ export default function AdminFaceEnrollmentPage() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="face-photo-input">Foto wajah JPEG (opsional — kosongkan untuk mode simulasi)</Label>
-              <div className="flex flex-wrap items-center gap-3">
-                <input
-                  id="face-photo-input"
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/jpeg,.jpg,.jpeg"
-                  className="block w-full max-w-sm text-[13px] text-text-secondary file:mr-3 file:rounded-[8px] file:border file:border-border-default file:bg-surface-subtle file:px-3 file:py-1.5 file:text-[13px] file:font-semibold file:text-brand-navy hover:file:bg-highlight"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0] ?? null;
-                    setSelectedFile(file);
-                  }}
-                />
-                {selectedFile && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setSelectedFile(null);
-                      if (fileInputRef.current) fileInputRef.current.value = "";
-                    }}
-                  >
-                    Hapus foto
-                  </Button>
-                )}
-              </div>
-            </div>
-
             <div className="rounded-[10px] border border-[#f0d8a8] bg-status-warning-bg px-4 py-3.5 flex items-start gap-2.5">
               <TriangleAlert className="h-4 w-4 text-status-warning mt-0.5 shrink-0" />
               <div className="text-[13px] leading-[19px]">
@@ -294,40 +390,108 @@ export default function AdminFaceEnrollmentPage() {
           </div>
 
           <div className="mt-8 flex flex-wrap gap-3">
-            <Button onClick={handleOpenConfirm} disabled={!internId || submitting}>
-              {selectedFile ? <Upload className="h-4 w-4" /> : <ScanFace className="h-4 w-4" />}
-              {selectedFile ? "Daftarkan foto wajah" : "Daftarkan mode simulasi"}
-            </Button>
+            {selectedFile ? (
+              <>
+                <Button onClick={handleOpenConfirm} disabled={!internId || submitting}>
+                  <ScanFace className="h-4 w-4" />
+                  Simpan foto wajah
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void startCamera()}
+                  disabled={submitting || cameraStarting}
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Ambil ulang
+                </Button>
+              </>
+            ) : cameraActive ? (
+              <>
+                <Button type="button" onClick={() => void capturePhoto()}>
+                  <Camera className="h-4 w-4" />
+                  Ambil foto
+                </Button>
+                <Button type="button" variant="outline" onClick={stopCamera}>
+                  <CameraOff className="h-4 w-4" />
+                  Tutup kamera
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                onClick={() => void startCamera()}
+                disabled={!internId || cameraStarting}
+              >
+                {cameraStarting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Camera className="h-4 w-4" />
+                )}
+                {cameraStarting ? "Membuka kamera..." : "Buka kamera"}
+              </Button>
+            )}
           </div>
         </div>
 
-        {/* Pratinjau foto / simulasi */}
+        {/* Pratinjau kamera / hasil foto */}
         <div className="xl:col-span-5 rounded-[14px] border border-border-default bg-white p-6 flex flex-col">
-          <h2 className="text-[17px] font-bold text-brand-navy mb-4">
-            Pratinjau foto pendaftaran
-          </h2>
-          <div className="flex flex-1 min-h-[280px] flex-col items-center justify-center rounded-[12px] border border-border-default bg-surface-subtle text-center px-6 overflow-hidden">
-            {photoPreviewUrl ? (
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <h2 className="text-[17px] font-bold text-brand-navy">
+              Pratinjau foto pendaftaran
+            </h2>
+            {cameraActive && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-status-success-bg px-2.5 py-0.5 text-[11px] font-semibold text-status-success">
+                <span className="h-1.5 w-1.5 rounded-full bg-status-success animate-pulse" />
+                Kamera aktif
+              </span>
+            )}
+          </div>
+          <div className="relative flex flex-1 min-h-[300px] flex-col items-center justify-center rounded-[12px] border border-border-default bg-surface-subtle text-center overflow-hidden">
+            {cameraActive ? (
+              <>
+                <video
+                  ref={videoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="h-full w-full min-h-[300px] max-h-[340px] object-cover -scale-x-100"
+                />
+                <div
+                  className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                  aria-hidden="true"
+                >
+                  <div className="h-[210px] w-[165px] rounded-full border-2 border-dashed border-white/85 shadow-[0_0_0_9999px_rgba(25,38,90,0.28)]" />
+                </div>
+              </>
+            ) : photoPreviewUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={photoPreviewUrl}
                 alt="Pratinjau pendaftaran wajah"
-                className="max-h-[260px] w-auto rounded-[10px] object-contain"
+                className="h-full w-full min-h-[300px] max-h-[340px] object-cover -scale-x-100"
               />
             ) : (
-              <>
-                <ScanFace className="h-12 w-12 text-text-subtle stroke-[1.5]" />
+              <div className="px-6 py-8 flex flex-col items-center">
+                <Camera className="h-12 w-12 text-text-subtle stroke-[1.5]" />
                 <p className="mt-3 text-[14px] font-medium text-text-secondary">
-                  Belum ada file foto dipilih
+                  Kamera belum aktif
                 </p>
                 <p className="mt-1 text-[12px] text-text-muted">
-                  Pilih foto JPEG untuk ekstraksi Face++ atau lanjutkan sebagai simulasi tanpa biometrik.
+                  Tekan Buka kamera untuk mengambil foto wajah peserta secara langsung.
                 </p>
-              </>
+                {cameraError && (
+                  <p className="mt-3 rounded-[8px] bg-status-danger-bg px-3 py-2 text-[12px] font-medium text-[#c93b2f]">
+                    {cameraError}
+                  </p>
+                )}
+              </div>
             )}
           </div>
           <p className="mt-3 text-center text-[12px] text-text-muted">
-            Perangkat admin · EXIF dibersihkan otomatis di server
+            {cameraActive
+              ? "Posisikan wajah peserta di dalam bingkai oval, lalu tekan Ambil foto."
+              : "Perangkat admin · EXIF dibersihkan otomatis di server"}
           </p>
         </div>
       </div>
@@ -340,30 +504,20 @@ export default function AdminFaceEnrollmentPage() {
           </DialogHeader>
           <div className="px-6 py-7 flex flex-col items-center text-center">
             <div className="h-[210px] w-[190px] rounded-[12px] bg-[#ebe2d3] flex items-end justify-center overflow-hidden border border-border-default">
-              {photoPreviewUrl ? (
+              {photoPreviewUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={photoPreviewUrl}
                   alt="Konfirmasi wajah"
-                  className="h-full w-full object-cover"
+                  className="h-full w-full object-cover -scale-x-100"
                 />
-              ) : (
-                <svg viewBox="0 0 180 210" className="h-full w-full" aria-hidden="true">
-                  <rect width="180" height="210" fill="#e6decf" />
-                  <ellipse cx="90" cy="78" rx="46" ry="52" fill="#e4c58c" />
-                  <path d="M40 210 C40 155, 62 140, 90 140 C118 140, 140 155, 140 210 Z" fill="#f7f5f0" />
-                  <path d="M76 132 L90 154 L104 132" fill="#edd8c4" />
-                  <ellipse cx="90" cy="84" rx="28" ry="34" fill="#ecd2ba" />
-                </svg>
               )}
             </div>
             <p className="mt-4 text-[15px] font-bold text-brand-navy">
               {intern?.fullName} · {intern?.internCode ?? "-"}
             </p>
             <p className="mt-1 text-[12px] text-text-muted">
-              {selectedFile
-                ? "Foto JPEG akan dibersihkan EXIF-nya dan diproses di server P2."
-                : "Disimpan sebagai entri simulasi aman tanpa menyimpan templat biometrik nyata."}
+              Foto wajah JPEG akan dibersihkan EXIF-nya dan disimpan ke penyimpanan privat server.
             </p>
           </div>
           <DialogFooter>
@@ -371,6 +525,7 @@ export default function AdminFaceEnrollmentPage() {
               Batal
             </Button>
             <Button onClick={handleSubmitEnrollment} disabled={submitting}>
+              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
               {submitting ? "Menyimpan..." : "Konfirmasi & simpan"}
             </Button>
           </DialogFooter>
