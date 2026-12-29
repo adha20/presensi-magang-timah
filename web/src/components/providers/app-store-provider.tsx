@@ -37,6 +37,7 @@ interface AppStoreContextValue {
   session: SessionState | null;
   authReady: boolean;
   loadingData: boolean;
+  isProcessing: boolean;
   todayWib: string;
   refreshData: () => Promise<void>;
   login: (email: string, password: string) => Promise<ActionResult<SessionState>>;
@@ -161,7 +162,19 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<SessionState | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [loadingData, setLoadingData] = useState(false);
+  const [activeMutations, setActiveMutations] = useState(0);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
+
+  const runMutation = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
+    setActiveMutations((c) => c + 1);
+    try {
+      return await fn();
+    } finally {
+      setActiveMutations((c) => Math.max(0, c - 1));
+    }
+  }, []);
+
+  const isProcessing = activeMutations > 0;
 
   const hydrateFromServer = useCallback(async (): Promise<ServerMePayload | null> => {
     try {
@@ -294,39 +307,40 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       baseLocationId?: string;
       startDate: string;
       endDate: string;
-    }): Promise<ActionResult> => {
-      try {
-        const created = await apiRequest<{ user: { id: string } }>("/api/v1/admin/users", {
-          method: "POST",
-          body: {
-            email: payload.email.trim().toLowerCase(),
-            password: payload.password,
-            fullName: payload.fullName.trim(),
-            role: "intern",
-            unitId: payload.unitId,
-            internCode: payload.internCode.trim().toUpperCase(),
-          },
-        });
-        if (payload.mentorId && payload.baseLocationId) {
-          await apiRequest("/api/v1/admin/internships", {
+    }): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          const created = await apiRequest<{ user: { id: string } }>("/api/v1/admin/users", {
             method: "POST",
             body: {
-              internId: created.user.id,
-              mentorId: payload.mentorId,
+              email: payload.email.trim().toLowerCase(),
+              password: payload.password,
+              fullName: payload.fullName.trim(),
+              role: "intern",
               unitId: payload.unitId,
-              baseLocationId: payload.baseLocationId,
-              startDate: payload.startDate,
-              endDate: payload.endDate,
+              internCode: payload.internCode.trim().toUpperCase(),
             },
           });
+          if (payload.mentorId && payload.baseLocationId) {
+            await apiRequest("/api/v1/admin/internships", {
+              method: "POST",
+              body: {
+                internId: created.user.id,
+                mentorId: payload.mentorId,
+                unitId: payload.unitId,
+                baseLocationId: payload.baseLocationId,
+                startDate: payload.startDate,
+                endDate: payload.endDate,
+              },
+            });
+          }
+          await hydrateFromServer();
+          return { ok: true, message: "Akun peserta berhasil dibuat." };
+        } catch (err) {
+          return toErrorResult(err);
         }
-        await hydrateFromServer();
-        return { ok: true, message: "Akun peserta berhasil dibuat." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const updateIntern = useCallback(
@@ -338,48 +352,50 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       internCode: string;
       accessStatus?: AccountAccessStatus;
       newPassword?: string;
-    }): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/admin/users/${payload.internId}`, {
-          method: "PATCH",
-          body: {
-            fullName: payload.fullName.trim(),
-            email: payload.email.trim().toLowerCase(),
-            unitId: payload.unitId,
-            internCode: payload.internCode.trim().toUpperCase(),
-            ...(payload.newPassword && payload.newPassword.trim()
-              ? { password: payload.newPassword.trim() }
-              : {}),
-          },
-        });
-        await hydrateFromServer();
-        return {
-          ok: true,
-          message:
-            payload.newPassword && payload.newPassword.trim()
-              ? "Data dan kata sandi peserta berhasil diperbarui."
-              : "Data peserta berhasil diperbarui.",
-        };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+    }): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/admin/users/${payload.internId}`, {
+            method: "PATCH",
+            body: {
+              fullName: payload.fullName.trim(),
+              email: payload.email.trim().toLowerCase(),
+              unitId: payload.unitId,
+              internCode: payload.internCode.trim().toUpperCase(),
+              ...(payload.newPassword && payload.newPassword.trim()
+                ? { password: payload.newPassword.trim() }
+                : {}),
+            },
+          });
+          await hydrateFromServer();
+          return {
+            ok: true,
+            message:
+              payload.newPassword && payload.newPassword.trim()
+                ? "Data dan kata sandi peserta berhasil diperbarui."
+                : "Data peserta berhasil diperbarui.",
+          };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const deleteIntern = useCallback(
-    async (internId: string): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/admin/users/${internId}`, {
-          method: "DELETE",
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Akun peserta berhasil dihapus." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+    async (internId: string): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/admin/users/${internId}`, {
+            method: "DELETE",
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Akun peserta berhasil dihapus." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const inviteMentor = useCallback(
@@ -388,25 +404,26 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       email: string;
       password: string;
       unitId: string;
-    }): Promise<ActionResult> => {
-      try {
-        await apiRequest("/api/v1/admin/users", {
-          method: "POST",
-          body: {
-            email: payload.email.trim().toLowerCase(),
-            password: payload.password,
-            fullName: payload.fullName.trim(),
-            role: "mentor",
-            unitId: payload.unitId,
-          },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Akun mentor berhasil dibuat." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+    }): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest("/api/v1/admin/users", {
+            method: "POST",
+            body: {
+              email: payload.email.trim().toLowerCase(),
+              password: payload.password,
+              fullName: payload.fullName.trim(),
+              role: "mentor",
+              unitId: payload.unitId,
+            },
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Akun mentor berhasil dibuat." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const updateMentor = useCallback(
@@ -417,63 +434,66 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       unitId: string;
       accessStatus?: AccountAccessStatus;
       newPassword?: string;
-    }): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/admin/users/${payload.mentorId}`, {
-          method: "PATCH",
-          body: {
-            fullName: payload.fullName.trim(),
-            email: payload.email.trim().toLowerCase(),
-            unitId: payload.unitId,
-            ...(payload.newPassword && payload.newPassword.trim()
-              ? { password: payload.newPassword.trim() }
-              : {}),
-          },
-        });
-        await hydrateFromServer();
-        return {
-          ok: true,
-          message:
-            payload.newPassword && payload.newPassword.trim()
-              ? "Data dan kata sandi mentor berhasil diperbarui."
-              : "Data mentor berhasil diperbarui.",
-        };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+    }): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/admin/users/${payload.mentorId}`, {
+            method: "PATCH",
+            body: {
+              fullName: payload.fullName.trim(),
+              email: payload.email.trim().toLowerCase(),
+              unitId: payload.unitId,
+              ...(payload.newPassword && payload.newPassword.trim()
+                ? { password: payload.newPassword.trim() }
+                : {}),
+            },
+          });
+          await hydrateFromServer();
+          return {
+            ok: true,
+            message:
+              payload.newPassword && payload.newPassword.trim()
+                ? "Data dan kata sandi mentor berhasil diperbarui."
+                : "Data mentor berhasil diperbarui.",
+          };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const deleteMentor = useCallback(
-    async (mentorId: string): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/admin/users/${mentorId}`, {
-          method: "DELETE",
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Akun mentor berhasil dihapus." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+    async (mentorId: string): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/admin/users/${mentorId}`, {
+            method: "DELETE",
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Akun mentor berhasil dihapus." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const updateInternshipPeriod = useCallback(
-    async (internshipId: string, startDate: string, endDate: string): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/admin/internships/${internshipId}`, {
-          method: "PATCH",
-          body: { startDate, endDate },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Periode magang berhasil diperbarui." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+    async (internshipId: string, startDate: string, endDate: string): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/admin/internships/${internshipId}`, {
+            method: "PATCH",
+            body: { startDate, endDate },
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Periode magang berhasil diperbarui." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const updatePlacement = useCallback(
@@ -484,46 +504,47 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       baseLocationId: string;
       startDate: string;
       endDate: string;
-    }): Promise<ActionResult> => {
-      try {
-        const ip = db.internships.find((i) => i.internId === payload.internId);
-        if (ip) {
-          await apiRequest(`/api/v1/admin/internships/${ip.id}`, {
-            method: "PATCH",
-            body: {
-              unitId: payload.unitId,
-              mentorId: payload.mentorId,
-              baseLocationId: payload.baseLocationId,
-              startDate: payload.startDate,
-              endDate: payload.endDate,
-            },
-          });
-          if (ip.unitId !== payload.unitId) {
-            await apiRequest(`/api/v1/admin/users/${payload.internId}`, {
+    }): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          const ip = db.internships.find((i) => i.internId === payload.internId);
+          if (ip) {
+            await apiRequest(`/api/v1/admin/internships/${ip.id}`, {
               method: "PATCH",
-              body: { unitId: payload.unitId },
+              body: {
+                unitId: payload.unitId,
+                mentorId: payload.mentorId,
+                baseLocationId: payload.baseLocationId,
+                startDate: payload.startDate,
+                endDate: payload.endDate,
+              },
+            });
+            if (ip.unitId !== payload.unitId) {
+              await apiRequest(`/api/v1/admin/users/${payload.internId}`, {
+                method: "PATCH",
+                body: { unitId: payload.unitId },
+              });
+            }
+          } else {
+            await apiRequest("/api/v1/admin/internships", {
+              method: "POST",
+              body: {
+                internId: payload.internId,
+                mentorId: payload.mentorId,
+                unitId: payload.unitId,
+                baseLocationId: payload.baseLocationId,
+                startDate: payload.startDate,
+                endDate: payload.endDate,
+              },
             });
           }
-        } else {
-          await apiRequest("/api/v1/admin/internships", {
-            method: "POST",
-            body: {
-              internId: payload.internId,
-              mentorId: payload.mentorId,
-              unitId: payload.unitId,
-              baseLocationId: payload.baseLocationId,
-              startDate: payload.startDate,
-              endDate: payload.endDate,
-            },
-          });
+          await hydrateFromServer();
+          return { ok: true, message: "Data penempatan peserta tersimpan." };
+        } catch (err) {
+          return toErrorResult(err);
         }
-        await hydrateFromServer();
-        return { ok: true, message: "Data penempatan peserta tersimpan." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [db.internships, hydrateFromServer]
+      }),
+    [db.internships, hydrateFromServer, runMutation]
   );
 
   const checkFieldConflict = useCallback(
@@ -557,23 +578,25 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       if (!ip) {
         return { ok: false, code: 422, message: "Peserta belum memiliki penempatan utama." };
       }
-      try {
-        await apiRequest("/api/v1/admin/assignments", {
-          method: "POST",
-          body: {
-            internshipId: ip.id,
-            locationId: payload.locationId,
-            startDate: payload.startDate,
-            endDate: payload.endDate,
-          },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Penugasan lapangan berhasil disimpan." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+      return runMutation(async () => {
+        try {
+          await apiRequest("/api/v1/admin/assignments", {
+            method: "POST",
+            body: {
+              internshipId: ip.id,
+              locationId: payload.locationId,
+              startDate: payload.startDate,
+              endDate: payload.endDate,
+            },
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Penugasan lapangan berhasil disimpan." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      });
     },
-    [db.internships, hydrateFromServer]
+    [db.internships, hydrateFromServer, runMutation]
   );
 
   const transferMentor = useCallback(
@@ -595,37 +618,76 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           message: "Mentor pengganti harus berbeda dari mentor saat ini.",
         };
       }
-      try {
-        const res = await apiRequest<{ movedCases?: number }>(
-          `/api/v1/admin/internships/${ip.id}`,
-          {
-            method: "PATCH",
-            body: {
-              mentorId: payload.newMentorId,
-              reason: payload.reason.trim(),
-            },
-          }
-        );
-        await hydrateFromServer();
-        return {
-          ok: true,
-          data: { movedCases: res.movedCases ?? 0 },
-          message: "Pergantian mentor berhasil diterapkan secara atomik.",
-        };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+      return runMutation(async () => {
+        try {
+          const res = await apiRequest<{ movedCases?: number }>(
+            `/api/v1/admin/internships/${ip.id}`,
+            {
+              method: "PATCH",
+              body: {
+                mentorId: payload.newMentorId,
+                reason: payload.reason.trim(),
+              },
+            }
+          );
+          await hydrateFromServer();
+          return {
+            ok: true,
+            data: { movedCases: res.movedCases ?? 0 },
+            message: "Pergantian mentor berhasil diterapkan secara atomik.",
+          };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      });
     },
-    [db.internships, hydrateFromServer]
+    [db.internships, hydrateFromServer, runMutation]
   );
 
   const saveLocation = useCallback(
     async (
       payload: Omit<LocationItem, "id" | "unitId"> & { id?: string; unitId?: string }
-    ): Promise<ActionResult<LocationItem>> => {
-      try {
-        const unitId = payload.unitId ?? session?.user.unitId ?? db.units[0]?.id;
-        if (payload.id) {
+    ): Promise<ActionResult<LocationItem>> =>
+      runMutation(async () => {
+        try {
+          const unitId = payload.unitId ?? session?.user.unitId ?? db.units[0]?.id;
+          if (payload.id) {
+            const res = await apiRequest<{
+              location: {
+                id: string;
+                unit_id: string;
+                name: string;
+                latitude: number;
+                longitude: number;
+                radius_meters: number;
+                is_active: boolean;
+              };
+            }>(`/api/v1/admin/locations/${payload.id}`, {
+              method: "PATCH",
+              body: {
+                name: payload.name,
+                latitude: payload.lat,
+                longitude: payload.lng,
+                radiusMeters: payload.radiusMeters,
+                isActive: payload.isActive,
+              },
+            });
+            await hydrateFromServer();
+            return {
+              ok: true,
+              data: {
+                id: res.location.id,
+                unitId: res.location.unit_id,
+                name: res.location.name,
+                region: payload.region || "Pangkalpinang",
+                lat: res.location.latitude,
+                lng: res.location.longitude,
+                radiusMeters: res.location.radius_meters,
+                isActive: res.location.is_active,
+              },
+              message: "Lokasi & radius berhasil diperbarui.",
+            };
+          }
           const res = await apiRequest<{
             location: {
               id: string;
@@ -636,9 +698,10 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               radius_meters: number;
               is_active: boolean;
             };
-          }>(`/api/v1/admin/locations/${payload.id}`, {
-            method: "PATCH",
+          }>("/api/v1/admin/locations", {
+            method: "POST",
             body: {
+              unitId,
               name: payload.name,
               latitude: payload.lat,
               longitude: payload.lng,
@@ -659,65 +722,29 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               radiusMeters: res.location.radius_meters,
               isActive: res.location.is_active,
             },
-            message: "Lokasi & radius berhasil diperbarui.",
+            message: "Lokasi & radius berhasil disimpan.",
           };
+        } catch (err) {
+          return toErrorResult(err);
         }
-        const res = await apiRequest<{
-          location: {
-            id: string;
-            unit_id: string;
-            name: string;
-            latitude: number;
-            longitude: number;
-            radius_meters: number;
-            is_active: boolean;
-          };
-        }>("/api/v1/admin/locations", {
-          method: "POST",
-          body: {
-            unitId,
-            name: payload.name,
-            latitude: payload.lat,
-            longitude: payload.lng,
-            radiusMeters: payload.radiusMeters,
-            isActive: payload.isActive,
-          },
-        });
-        await hydrateFromServer();
-        return {
-          ok: true,
-          data: {
-            id: res.location.id,
-            unitId: res.location.unit_id,
-            name: res.location.name,
-            region: payload.region || "Pangkalpinang",
-            lat: res.location.latitude,
-            lng: res.location.longitude,
-            radiusMeters: res.location.radius_meters,
-            isActive: res.location.is_active,
-          },
-          message: "Lokasi & radius berhasil disimpan.",
-        };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [db.units, hydrateFromServer, session?.user.unitId]
+      }),
+    [db.units, hydrateFromServer, runMutation, session?.user.unitId]
   );
 
   const deleteLocation = useCallback(
-    async (locationId: string): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/admin/locations/${locationId}`, {
-          method: "DELETE",
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Lokasi berhasil dihapus." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+    async (locationId: string): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/admin/locations/${locationId}`, {
+            method: "DELETE",
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Lokasi berhasil dihapus." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const updateSchedule = useCallback(
@@ -725,63 +752,67 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       if (payload.workDays.length === 0) {
         return { ok: false, code: 422, message: "Pilih minimal satu hari kerja." };
       }
-      try {
-        const items = [1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({
-          dayOfWeek,
-          isWorkingDay: payload.workDays.includes(dayOfWeek),
-          checkInTime: payload.checkInTime,
-          checkOutTime: payload.checkOutTime,
-          lateToleranceMinutes: payload.toleranceMinutes,
-        }));
-        await apiRequest("/api/v1/admin/schedules", {
-          method: "PATCH",
-          body: {
-            unitId: payload.unitId,
-            items,
-          },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Jadwal reguler berhasil diperbarui." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+      return runMutation(async () => {
+        try {
+          const items = [1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({
+            dayOfWeek,
+            isWorkingDay: payload.workDays.includes(dayOfWeek),
+            checkInTime: payload.checkInTime,
+            checkOutTime: payload.checkOutTime,
+            lateToleranceMinutes: payload.toleranceMinutes,
+          }));
+          await apiRequest("/api/v1/admin/schedules", {
+            method: "PATCH",
+            body: {
+              unitId: payload.unitId,
+              items,
+            },
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Jadwal reguler berhasil diperbarui." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      });
     },
-    [hydrateFromServer]
+    [hydrateFromServer, runMutation]
   );
 
   const addHoliday = useCallback(
-    async (payload: Omit<HolidayItem, "id">): Promise<ActionResult> => {
-      try {
-        await apiRequest("/api/v1/admin/holidays", {
-          method: "POST",
-          body: {
-            unitId: payload.unitId ?? session?.user.unitId ?? db.units[0]?.id,
-            holidayDate: payload.date,
-            description: payload.name,
-          },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Hari libur berhasil ditambahkan." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [db.units, hydrateFromServer, session?.user.unitId]
+    async (payload: Omit<HolidayItem, "id">): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest("/api/v1/admin/holidays", {
+            method: "POST",
+            body: {
+              unitId: payload.unitId ?? session?.user.unitId ?? db.units[0]?.id,
+              holidayDate: payload.date,
+              description: payload.name,
+            },
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Hari libur berhasil ditambahkan." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [db.units, hydrateFromServer, runMutation, session?.user.unitId]
   );
 
   const deleteHoliday = useCallback(
-    async (holidayId: string): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/admin/holidays?id=${encodeURIComponent(holidayId)}`, {
-          method: "DELETE",
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Hari libur dihapus." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+    async (holidayId: string): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/admin/holidays?id=${encodeURIComponent(holidayId)}`, {
+            method: "DELETE",
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Hari libur dihapus." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const getSignedEvidenceUrl = useCallback(
@@ -867,28 +898,30 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }): Promise<ActionResult> => {
       const req = db.reviewRequests.find((r) => r.id === payload.requestId);
       if (!req) return { ok: false, code: 404, message: "Pengajuan tidak ditemukan." };
-      try {
-        await apiRequest(`/api/v1/reviews/${payload.requestId}/decision`, {
-          method: "POST",
-          body: {
-            decision: payload.decision,
-            version: req.version,
-            reason: payload.reason.trim(),
-          },
-        });
-        await hydrateFromServer();
-        return {
-          ok: true,
-          message:
-            payload.decision === "approved"
-              ? "Pengajuan berhasil disetujui."
-              : "Pengajuan berhasil ditolak.",
-        };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+      return runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/reviews/${payload.requestId}/decision`, {
+            method: "POST",
+            body: {
+              decision: payload.decision,
+              version: req.version,
+              reason: payload.reason.trim(),
+            },
+          });
+          await hydrateFromServer();
+          return {
+            ok: true,
+            message:
+              payload.decision === "approved"
+                ? "Pengajuan berhasil disetujui."
+                : "Pengajuan berhasil ditolak.",
+          };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      });
     },
-    [db.reviewRequests, hydrateFromServer]
+    [db.reviewRequests, hydrateFromServer, runMutation]
   );
 
   const decideLeaveRequest = useCallback(
@@ -899,44 +932,47 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }): Promise<ActionResult> => {
       const lv = db.leaveRequests.find((l) => l.id === payload.leaveId);
       if (!lv) return { ok: false, code: 404, message: "Pengajuan izin/sakit tidak ditemukan." };
-      try {
-        await apiRequest(`/api/v1/leaves/${payload.leaveId}/decision`, {
-          method: "POST",
-          body: {
-            decision: payload.decision,
-            version: lv.version,
-            reason: payload.reason.trim(),
-          },
-        });
-        await hydrateFromServer();
-        return {
-          ok: true,
-          message:
-            payload.decision === "approved"
-              ? "Pengajuan izin/sakit disetujui."
-              : "Pengajuan izin/sakit ditolak.",
-        };
-      } catch (err) {
-        return toErrorResult(err);
-      }
+      return runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/leaves/${payload.leaveId}/decision`, {
+            method: "POST",
+            body: {
+              decision: payload.decision,
+              version: lv.version,
+              reason: payload.reason.trim(),
+            },
+          });
+          await hydrateFromServer();
+          return {
+            ok: true,
+            message:
+              payload.decision === "approved"
+                ? "Pengajuan izin/sakit disetujui."
+                : "Pengajuan izin/sakit ditolak.",
+          };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      });
     },
-    [db.leaveRequests, hydrateFromServer]
+    [db.leaveRequests, hydrateFromServer, runMutation]
   );
 
   const addJournalComment = useCallback(
-    async (payload: { logId: string; content: string }): Promise<ActionResult> => {
-      try {
-        await apiRequest(`/api/v1/logs/${payload.logId}/comments`, {
-          method: "POST",
-          body: { commentText: payload.content.trim() },
-        });
-        await hydrateFromServer();
-        return { ok: true, message: "Komentar berhasil dikirim." };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [hydrateFromServer]
+    async (payload: { logId: string; content: string }): Promise<ActionResult> =>
+      runMutation(async () => {
+        try {
+          await apiRequest(`/api/v1/logs/${payload.logId}/comments`, {
+            method: "POST",
+            body: { commentText: payload.content.trim() },
+          });
+          await hydrateFromServer();
+          return { ok: true, message: "Komentar berhasil dikirim." };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [hydrateFromServer, runMutation]
   );
 
   const recordEvidenceAccess = useCallback(() => {
@@ -965,6 +1001,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       session,
       authReady,
       loadingData,
+      isProcessing,
       todayWib,
       refreshData,
       login,
@@ -1000,6 +1037,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       session,
       authReady,
       loadingData,
+      isProcessing,
       todayWib,
       refreshData,
       login,

@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, FileWarning, History, Lock } from "lucide-react";
+import { CheckCircle2, FileWarning, History, Loader2, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { formatTanggalPanjang } from "@/lib/utils";
@@ -75,6 +75,7 @@ export default function AdminMentorTransferPage() {
   );
 
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [transferring, setTransferring] = useState(false);
   const [doneInfo, setDoneInfo] = useState<{
     movedCases: number;
     newMentorName: string;
@@ -92,22 +93,27 @@ export default function AdminMentorTransferPage() {
     ).length;
 
   const handleConfirm = async () => {
-    const res = await transferMentor({
-      internId,
-      newMentorId,
-      effectiveDate,
-      reason,
-    });
-    if (!res.ok) {
-      toast.error(res.message);
+    setTransferring(true);
+    try {
+      const res = await transferMentor({
+        internId,
+        newMentorId,
+        effectiveDate,
+        reason,
+      });
+      if (!res.ok) {
+        toast.error(res.message);
+        setConfirmOpen(false);
+        return;
+      }
       setConfirmOpen(false);
-      return;
+      setDoneInfo({
+        movedCases: res.data?.movedCases ?? openCasesCount,
+        newMentorName: newMentor?.fullName ?? "-",
+      });
+    } finally {
+      setTransferring(false);
     }
-    setConfirmOpen(false);
-    setDoneInfo({
-      movedCases: res.data?.movedCases ?? openCasesCount,
-      newMentorName: newMentor?.fullName ?? "-",
-    });
   };
 
   return (
@@ -305,10 +311,17 @@ export default function AdminMentorTransferPage() {
             </p>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmOpen(false)}>
+            <Button
+              variant="outline"
+              disabled={transferring}
+              onClick={() => setConfirmOpen(false)}
+            >
               Batal
             </Button>
-            <Button onClick={handleConfirm}>Ganti mentor</Button>
+            <Button disabled={transferring} onClick={handleConfirm}>
+              {transferring && <Loader2 className="h-4 w-4 animate-spin" />}
+              {transferring ? "Memindahkan..." : "Ganti mentor"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

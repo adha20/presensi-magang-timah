@@ -17,6 +17,7 @@ import {
   FileText,
   History,
   LayoutDashboard,
+  Loader2,
   LogOut,
   MapPin,
   PanelsTopLeft,
@@ -65,6 +66,7 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [notifOpen, setNotifOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   // Hitung badge dinamis untuk Mentor dari single source of truth
   const mentorId = session?.user.id ?? "usr-mentor-arif";
@@ -171,9 +173,14 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
   };
 
   const handleConfirmLogout = async () => {
-    await logout();
-    setLogoutOpen(false);
-    router.push("/login");
+    setLoggingOut(true);
+    try {
+      await logout();
+      setLogoutOpen(false);
+      router.push("/login");
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   React.useEffect(() => {
@@ -448,11 +455,20 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
             </p>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setLogoutOpen(false)}>
+            <Button
+              variant="outline"
+              disabled={loggingOut}
+              onClick={() => setLogoutOpen(false)}
+            >
               Batal
             </Button>
-            <Button variant="destructive" onClick={handleConfirmLogout}>
-              Keluar
+            <Button
+              variant="destructive"
+              disabled={loggingOut}
+              onClick={handleConfirmLogout}
+            >
+              {loggingOut && <Loader2 className="h-4 w-4 animate-spin" />}
+              {loggingOut ? "Keluar..." : "Keluar"}
             </Button>
           </DialogFooter>
         </DialogContent>

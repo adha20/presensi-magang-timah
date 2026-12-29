@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ChevronRight, Clock, Info, Pencil, Plus, Timer, Trash2 } from "lucide-react";
+import { ChevronRight, Clock, Info, Loader2, Pencil, Plus, Timer, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { DAY_LABELS } from "@/lib/constants";
@@ -59,6 +59,9 @@ export default function AdminSchedulesPage() {
   const [holName, setHolName] = useState("");
   const [holDate, setHolDate] = useState("2027-01-01");
   const [holError, setHolError] = useState<string | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [savingHoliday, setSavingHoliday] = useState(false);
+  const [deletingHolidayId, setDeletingHolidayId] = useState<string | null>(null);
 
   const holidayDateSet = useMemo(
     () => new Set(db.holidays.map((h) => h.date)),
@@ -89,32 +92,42 @@ export default function AdminSchedulesPage() {
   const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     setSchedError(null);
-    const res = await updateSchedule({
-      unitId: currentSchedule.unitId,
-      workDays,
-      checkInTime: checkIn,
-      checkOutTime: checkOut,
-      toleranceMinutes: Number(tolerance),
-    });
-    if (!res.ok) {
-      setSchedError(res.message);
-      return;
+    setSavingSchedule(true);
+    try {
+      const res = await updateSchedule({
+        unitId: currentSchedule.unitId,
+        workDays,
+        checkInTime: checkIn,
+        checkOutTime: checkOut,
+        toleranceMinutes: Number(tolerance),
+      });
+      if (!res.ok) {
+        setSchedError(res.message);
+        return;
+      }
+      toast.success("Jadwal reguler berhasil diperbarui.");
+      setEditOpen(false);
+    } finally {
+      setSavingSchedule(false);
     }
-    toast.success("Jadwal reguler berhasil diperbarui.");
-    setEditOpen(false);
   };
 
   const handleAddHoliday = async (e: React.FormEvent) => {
     e.preventDefault();
     setHolError(null);
-    const res = await addHoliday({ name: holName, date: holDate });
-    if (!res.ok) {
-      setHolError(res.message);
-      return;
+    setSavingHoliday(true);
+    try {
+      const res = await addHoliday({ name: holName, date: holDate });
+      if (!res.ok) {
+        setHolError(res.message);
+        return;
+      }
+      toast.success("Hari libur berhasil ditambahkan.");
+      setHolName("");
+      setHolidayOpen(false);
+    } finally {
+      setSavingHoliday(false);
     }
-    toast.success("Hari libur berhasil ditambahkan.");
-    setHolName("");
-    setHolidayOpen(false);
   };
 
   return (
@@ -303,18 +316,26 @@ export default function AdminSchedulesPage() {
                   </div>
                   <button
                     type="button"
+                    disabled={deletingHolidayId === h.id}
                     onClick={async () => {
-                      const res = await deleteHoliday(h.id);
-                      if (!res.ok) {
-                        toast.error(res.message);
-                        return;
+                      setDeletingHolidayId(h.id);
+                      try {
+                        const res = await deleteHoliday(h.id);
+                        if (!res.ok) {
+                          toast.error(res.message);
+                          return;
+                        }
+                        toast.success("Hari libur dihapus.");
+                      } finally {
+                        setDeletingHolidayId(null);
                       }
-                      toast.success("Hari libur dihapus.");
                     }}
-                    className="p-1 text-text-subtle hover:text-[#c93b2f] cursor-pointer"
+                    className="p-1 text-text-subtle hover:text-[#c93b2f] disabled:opacity-50 cursor-pointer"
                     title="Hapus hari libur"
                   >
-                    {db.holidays.length > 1 ? (
+                    {deletingHolidayId === h.id ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : db.holidays.length > 1 ? (
                       <Trash2 className="h-4 w-4" />
                     ) : (
                       <ChevronRight className="h-4 w-4" />
@@ -416,11 +437,15 @@ export default function AdminSchedulesPage() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={savingSchedule}
                 onClick={() => setEditOpen(false)}
               >
                 Batal
               </Button>
-              <Button type="submit">Simpan</Button>
+              <Button type="submit" disabled={savingSchedule}>
+                {savingSchedule && <Loader2 className="h-4 w-4 animate-spin" />}
+                {savingSchedule ? "Menyimpan..." : "Simpan"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -464,11 +489,15 @@ export default function AdminSchedulesPage() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={savingHoliday}
                 onClick={() => setHolidayOpen(false)}
               >
                 Batal
               </Button>
-              <Button type="submit">Simpan</Button>
+              <Button type="submit" disabled={savingHoliday}>
+                {savingHoliday && <Loader2 className="h-4 w-4 animate-spin" />}
+                {savingHoliday ? "Menyimpan..." : "Simpan"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

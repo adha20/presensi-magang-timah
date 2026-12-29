@@ -8,6 +8,7 @@ import {
   ContactRound,
   Eye,
   EyeOff,
+  Loader2,
   Pencil,
   Plus,
   Search,
@@ -108,6 +109,10 @@ export default function AdminAccountsPage() {
   const [editAccPassword, setEditAccPassword] = useState("");
   const [showEditAccPassword, setShowEditAccPassword] = useState(false);
   const [editAccError, setEditAccError] = useState<string | null>(null);
+  const [savingPeriod, setSavingPeriod] = useState(false);
+  const [invitingMentor, setInvitingMentor] = useState(false);
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const interns = useMemo(() => {
     const unitMap = new Map(db.units.map((u) => [u.id, u]));
@@ -180,41 +185,51 @@ export default function AdminAccountsPage() {
   const handleSavePeriod = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editPeriodId) return;
-    const res = await updateInternshipPeriod(editPeriodId, editStart, editEnd);
-    if (!res.ok) {
-      setPeriodError(res.message);
-      return;
+    setSavingPeriod(true);
+    try {
+      const res = await updateInternshipPeriod(editPeriodId, editStart, editEnd);
+      if (!res.ok) {
+        setPeriodError(res.message);
+        return;
+      }
+      setEditPeriodId(null);
+      setSuccessDialog({
+        title: "Periode diperbarui",
+        description: "Periode magang peserta berhasil diperbarui.",
+      });
+    } finally {
+      setSavingPeriod(false);
     }
-    setEditPeriodId(null);
-    setSuccessDialog({
-      title: "Periode diperbarui",
-      description: "Periode magang peserta berhasil diperbarui.",
-    });
   };
 
   const handleInviteMentor = async (e: React.FormEvent) => {
     e.preventDefault();
     setInviteError(null);
-    const res = await inviteMentor({
-      fullName: mentorName,
-      email: mentorEmail,
-      unitId: mentorUnit,
-      password: mentorPassword,
-    });
-    if (!res.ok) {
-      setInviteError(res.message);
-      return;
+    setInvitingMentor(true);
+    try {
+      const res = await inviteMentor({
+        fullName: mentorName,
+        email: mentorEmail,
+        unitId: mentorUnit,
+        password: mentorPassword,
+      });
+      if (!res.ok) {
+        setInviteError(res.message);
+        return;
+      }
+      const createdMentorName = mentorName.trim();
+      setInviteOpen(false);
+      setMentorName("");
+      setMentorEmail("");
+      setMentorPassword("");
+      setShowMentorPassword(false);
+      setSuccessDialog({
+        title: "Akun mentor dibuat",
+        description: `Akun mentor untuk ${createdMentorName} berhasil ditambahkan.`,
+      });
+    } finally {
+      setInvitingMentor(false);
     }
-    const createdMentorName = mentorName.trim();
-    setInviteOpen(false);
-    setMentorName("");
-    setMentorEmail("");
-    setMentorPassword("");
-    setShowMentorPassword(false);
-    setSuccessDialog({
-      title: "Akun mentor dibuat",
-      description: `Akun mentor untuk ${createdMentorName} berhasil ditambahkan.`,
-    });
   };
 
   const openEditAccount = (user: UserProfile) => {
@@ -233,59 +248,69 @@ export default function AdminAccountsPage() {
     e.preventDefault();
     if (!editAccountTarget) return;
     setEditAccError(null);
-    const res =
-      editAccountTarget.role === "intern"
-        ? await updateIntern({
-            internId: editAccountTarget.id,
-            fullName: editAccName,
-            email: editAccEmail,
-            unitId: editAccUnit,
-            internCode: editAccCode,
-            accessStatus: editAccStatus,
-            newPassword: editAccPassword || undefined,
-          })
-        : await updateMentor({
-            mentorId: editAccountTarget.id,
-            fullName: editAccName,
-            email: editAccEmail,
-            unitId: editAccUnit,
-            accessStatus: editAccStatus,
-            newPassword: editAccPassword || undefined,
-          });
-    if (!res.ok) {
-      setEditAccError(res.message);
-      return;
+    setSavingAccount(true);
+    try {
+      const res =
+        editAccountTarget.role === "intern"
+          ? await updateIntern({
+              internId: editAccountTarget.id,
+              fullName: editAccName,
+              email: editAccEmail,
+              unitId: editAccUnit,
+              internCode: editAccCode,
+              accessStatus: editAccStatus,
+              newPassword: editAccPassword || undefined,
+            })
+          : await updateMentor({
+              mentorId: editAccountTarget.id,
+              fullName: editAccName,
+              email: editAccEmail,
+              unitId: editAccUnit,
+              accessStatus: editAccStatus,
+              newPassword: editAccPassword || undefined,
+            });
+      if (!res.ok) {
+        setEditAccError(res.message);
+        return;
+      }
+      setEditAccountTarget(null);
+      setSuccessDialog({
+        title: "Akun diperbarui",
+        description: res.message ?? "Data akun berhasil diperbarui.",
+      });
+    } finally {
+      setSavingAccount(false);
     }
-    setEditAccountTarget(null);
-    setSuccessDialog({
-      title: "Akun diperbarui",
-      description: res.message ?? "Data akun berhasil diperbarui.",
-    });
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleteError(null);
-    const res =
-      deleteTarget.role === "intern"
-        ? await deleteIntern(deleteTarget.id)
-        : await deleteMentor(deleteTarget.id);
-    if (!res.ok) {
-      setDeleteError(res.message);
-      return;
+    setDeletingAccount(true);
+    try {
+      const res =
+        deleteTarget.role === "intern"
+          ? await deleteIntern(deleteTarget.id)
+          : await deleteMentor(deleteTarget.id);
+      if (!res.ok) {
+        setDeleteError(res.message);
+        return;
+      }
+      const removedName = deleteTarget.name;
+      const removedRole = deleteTarget.role;
+      setDeleteTarget(null);
+      if (removedRole === "intern") {
+        const remaining = interns.length - 1;
+        const maxPage = Math.max(1, Math.ceil(remaining / pageSize));
+        if (page > maxPage) setPage(maxPage);
+      }
+      setSuccessDialog({
+        title: `Akun ${removedRole === "intern" ? "peserta" : "mentor"} dihapus`,
+        description: `Akun ${removedName} berhasil dihapus dari daftar.`,
+      });
+    } finally {
+      setDeletingAccount(false);
     }
-    const removedName = deleteTarget.name;
-    const removedRole = deleteTarget.role;
-    setDeleteTarget(null);
-    if (removedRole === "intern") {
-      const remaining = interns.length - 1;
-      const maxPage = Math.max(1, Math.ceil(remaining / pageSize));
-      if (page > maxPage) setPage(maxPage);
-    }
-    setSuccessDialog({
-      title: `Akun ${removedRole === "intern" ? "peserta" : "mentor"} dihapus`,
-      description: `Akun ${removedName} berhasil dihapus dari daftar.`,
-    });
   };
 
   return (
@@ -745,11 +770,15 @@ export default function AdminAccountsPage() {
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={savingPeriod}
                   onClick={() => setEditPeriodId(null)}
                 >
                   Batal
                 </Button>
-                <Button type="submit">Simpan perubahan</Button>
+                <Button type="submit" disabled={savingPeriod}>
+                  {savingPeriod && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {savingPeriod ? "Menyimpan..." : "Simpan perubahan"}
+                </Button>
               </DialogFooter>
             </form>
           )}
@@ -846,11 +875,15 @@ export default function AdminAccountsPage() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={invitingMentor}
                 onClick={() => setInviteOpen(false)}
               >
                 Batal
               </Button>
-              <Button type="submit">Kirim undangan</Button>
+              <Button type="submit" disabled={invitingMentor}>
+                {invitingMentor && <Loader2 className="h-4 w-4 animate-spin" />}
+                {invitingMentor ? "Menyimpan..." : "Kirim undangan"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -979,6 +1012,7 @@ export default function AdminAccountsPage() {
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={savingAccount}
                   onClick={() => {
                     setEditAccountTarget(null);
                     setEditAccError(null);
@@ -986,7 +1020,10 @@ export default function AdminAccountsPage() {
                 >
                   Batal
                 </Button>
-                <Button type="submit">Simpan perubahan</Button>
+                <Button type="submit" disabled={savingAccount}>
+                  {savingAccount && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {savingAccount ? "Menyimpan..." : "Simpan perubahan"}
+                </Button>
               </DialogFooter>
             </form>
           )}
@@ -1030,6 +1067,7 @@ export default function AdminAccountsPage() {
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={deletingAccount}
                   onClick={() => {
                     setDeleteTarget(null);
                     setDeleteError(null);
@@ -1040,10 +1078,15 @@ export default function AdminAccountsPage() {
                 <Button
                   type="button"
                   variant="destructive"
+                  disabled={deletingAccount}
                   onClick={handleConfirmDelete}
                 >
-                  <Trash2 className="h-4 w-4" />
-                  Hapus akun
+                  {deletingAccount ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                  {deletingAccount ? "Menghapus..." : "Hapus akun"}
                 </Button>
               </DialogFooter>
             </>

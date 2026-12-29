@@ -5,6 +5,7 @@ import {
   Building2,
   CheckCircle2,
   Eye,
+  Loader2,
   MapPin,
   Pencil,
   Plus,
@@ -57,6 +58,8 @@ export default function AdminLocationsPage() {
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LocationItem | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const openAdd = () => {
     setEditingId(undefined);
@@ -85,45 +88,55 @@ export default function AdminLocationsPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    const isEdit = Boolean(editingId);
-    const res = await saveLocation({
-      id: editingId,
-      name,
-      region,
-      lat: Number(lat),
-      lng: Number(lng),
-      radiusMeters: Number(radius),
-      isActive: status === "aktif",
-    });
-    if (!res.ok) {
-      setFormError(res.message);
-      return;
+    setSaving(true);
+    try {
+      const isEdit = Boolean(editingId);
+      const res = await saveLocation({
+        id: editingId,
+        name,
+        region,
+        lat: Number(lat),
+        lng: Number(lng),
+        radiusMeters: Number(radius),
+        isActive: status === "aktif",
+      });
+      if (!res.ok) {
+        setFormError(res.message);
+        return;
+      }
+      if (res.data) setSelectedId(res.data.id);
+      setModalOpen(false);
+      setSavedInfo({
+        title: isEdit ? "Lokasi diperbarui" : "Lokasi tersimpan",
+        description: `${res.data?.name ?? name} (${res.data?.region ?? region}) dengan radius ${res.data?.radiusMeters ?? radius} meter berhasil ${isEdit ? "diperbarui" : "ditambahkan"}.`,
+      });
+    } finally {
+      setSaving(false);
     }
-    if (res.data) setSelectedId(res.data.id);
-    setModalOpen(false);
-    setSavedInfo({
-      title: isEdit ? "Lokasi diperbarui" : "Lokasi tersimpan",
-      description: `${res.data?.name ?? name} (${res.data?.region ?? region}) dengan radius ${res.data?.radiusMeters ?? radius} meter berhasil ${isEdit ? "diperbarui" : "ditambahkan"}.`,
-    });
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleteError(null);
-    const res = await deleteLocation(deleteTarget.id);
-    if (!res.ok) {
-      setDeleteError(res.message);
-      return;
+    setDeleting(true);
+    try {
+      const res = await deleteLocation(deleteTarget.id);
+      if (!res.ok) {
+        setDeleteError(res.message);
+        return;
+      }
+      const deletedName = deleteTarget.name;
+      const deletedRegion = deleteTarget.region;
+      const nextLoc = db.locations.find((l) => l.id !== deleteTarget.id);
+      setSelectedId(nextLoc?.id ?? "");
+      setDeleteTarget(null);
+      setSavedInfo({
+        title: "Lokasi dihapus",
+        description: `Lokasi ${deletedName} (${deletedRegion}) berhasil dihapus dari daftar.`,
+      });
+    } finally {
+      setDeleting(false);
     }
-    const deletedName = deleteTarget.name;
-    const deletedRegion = deleteTarget.region;
-    const nextLoc = db.locations.find((l) => l.id !== deleteTarget.id);
-    setSelectedId(nextLoc?.id ?? "");
-    setDeleteTarget(null);
-    setSavedInfo({
-      title: "Lokasi dihapus",
-      description: `Lokasi ${deletedName} (${deletedRegion}) berhasil dihapus dari daftar.`,
-    });
   };
 
   return (
@@ -361,11 +374,15 @@ export default function AdminLocationsPage() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={saving}
                 onClick={() => setModalOpen(false)}
               >
                 Batal
               </Button>
-              <Button type="submit">Simpan lokasi</Button>
+              <Button type="submit" disabled={saving}>
+                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                {saving ? "Menyimpan..." : "Simpan lokasi"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -433,6 +450,7 @@ export default function AdminLocationsPage() {
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={deleting}
                   onClick={() => {
                     setDeleteTarget(null);
                     setDeleteError(null);
@@ -443,10 +461,15 @@ export default function AdminLocationsPage() {
                 <Button
                   type="button"
                   variant="destructive"
+                  disabled={deleting}
                   onClick={handleConfirmDelete}
                 >
-                  <Trash2 className="h-4 w-4" />
-                  Hapus lokasi
+                  {deleting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                  {deleting ? "Menghapus..." : "Hapus lokasi"}
                 </Button>
               </DialogFooter>
             </>

@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Eye, EyeOff, Mail, MapPin } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Loader2, Mail, MapPin } from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { getHomePathForRole } from "@/services/auth.service";
 import { Button } from "@/components/ui/button";
@@ -182,8 +182,9 @@ export default function LoginPage() {
             </div>
 
             <Button type="submit" size="lg" className="h-[50px] w-full" disabled={submitting}>
+              {submitting && <Loader2 className="h-[18px] w-[18px] animate-spin" />}
               {submitting ? "Memproses..." : errorMsg ? "Coba lagi" : "Masuk"}
-              <ArrowRight className="h-[18px] w-[18px]" />
+              {!submitting && <ArrowRight className="h-[18px] w-[18px]" />}
             </Button>
           </form>
 

@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, Eye, EyeOff, Sparkles } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Loader2, Sparkles } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -50,6 +50,7 @@ export function AddInternModal({
   const [endDate, setEndDate] = useState("2026-12-31");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdName, setCreatedName] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const reset = () => {
     setFullName("");
@@ -58,6 +59,7 @@ export function AddInternModal({
     setShowPassword(false);
     setErrorMsg(null);
     setCreatedName(null);
+    setSubmitting(false);
   };
 
   const handleFillDemo = () => {
@@ -74,20 +76,25 @@ export function AddInternModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    const res = await addIntern({
-      fullName,
-      email,
-      unitId,
-      internCode,
-      password,
-      startDate,
-      endDate,
-    });
-    if (!res.ok) {
-      setErrorMsg(res.message);
-      return;
+    setSubmitting(true);
+    try {
+      const res = await addIntern({
+        fullName,
+        email,
+        unitId,
+        internCode,
+        password,
+        startDate,
+        endDate,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.message);
+        return;
+      }
+      setCreatedName(fullName.trim());
+    } finally {
+      setSubmitting(false);
     }
-    setCreatedName(fullName.trim());
   };
 
   const handleClose = (nextOpen: boolean) => {
@@ -246,11 +253,15 @@ export function AddInternModal({
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={submitting}
                   onClick={() => handleClose(false)}
                 >
                   Batal
                 </Button>
-                <Button type="submit">Simpan peserta</Button>
+                <Button type="submit" disabled={submitting}>
+                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {submitting ? "Menyimpan..." : "Simpan peserta"}
+                </Button>
               </div>
             </DialogFooter>
           </form>

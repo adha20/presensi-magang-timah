@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -23,7 +24,7 @@ interface DecisionModalProps {
   defaultApproveNote: string;
   defaultRejectNote: string;
   impactNote: string;
-  onConfirm: (decision: "approved" | "rejected", reason: string) => void;
+  onConfirm: (decision: "approved" | "rejected", reason: string) => void | Promise<void>;
 }
 
 export function DecisionModal({
@@ -40,6 +41,7 @@ export function DecisionModal({
 }: DecisionModalProps) {
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (open && decision) {
@@ -52,14 +54,19 @@ export function DecisionModal({
 
   const isApprove = decision === "approved";
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reason.trim()) {
       setError("Alasan keputusan wajib diisi.");
       return;
     }
-    onConfirm(decision, reason.trim());
-    onOpenChange(false);
+    setSubmitting(true);
+    try {
+      await onConfirm(decision, reason.trim());
+      onOpenChange(false);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -111,6 +118,7 @@ export function DecisionModal({
             <Button
               type="button"
               variant="outline"
+              disabled={submitting}
               onClick={() => onOpenChange(false)}
             >
               Batal
@@ -118,8 +126,14 @@ export function DecisionModal({
             <Button
               type="submit"
               variant={isApprove ? "default" : "destructive"}
+              disabled={submitting}
             >
-              {isApprove ? "Setujui pengajuan" : "Tolak pengajuan"}
+              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              {submitting
+                ? "Memproses..."
+                : isApprove
+                ? "Setujui pengajuan"
+                : "Tolak pengajuan"}
             </Button>
           </DialogFooter>
         </form>

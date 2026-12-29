@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, ArrowRight, CheckCircle2, Send } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { formatTanggalPanjang } from "@/lib/utils";
@@ -16,6 +16,7 @@ export default function MentorJournalDetailPage() {
   const { db, addJournalComment } = useAppStore();
   const [commentText, setCommentText] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
 
   const log = db.dailyLogs.find((l) => l.id === params.id);
   if (!log) {
@@ -43,13 +44,18 @@ export default function MentorJournalDetailPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    const res = await addJournalComment({ logId: log.id, content: commentText });
-    if (!res.ok) {
-      setErrorMsg(res.message);
-      return;
+    setSending(true);
+    try {
+      const res = await addJournalComment({ logId: log.id, content: commentText });
+      if (!res.ok) {
+        setErrorMsg(res.message);
+        return;
+      }
+      setCommentText("");
+      toast.success("Komentar mentor berhasil dikirim.");
+    } finally {
+      setSending(false);
     }
-    setCommentText("");
-    toast.success("Komentar mentor berhasil dikirim.");
   };
 
   return (
@@ -176,9 +182,13 @@ export default function MentorJournalDetailPage() {
                 {errorMsg}
               </p>
             )}
-            <Button type="submit" className="w-full h-[44px]">
-              <Send className="h-4 w-4" />
-              Kirim komentar
+            <Button type="submit" className="w-full h-[44px]" disabled={sending}>
+              {sending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+              {sending ? "Mengirim..." : "Kirim komentar"}
             </Button>
           </form>
 

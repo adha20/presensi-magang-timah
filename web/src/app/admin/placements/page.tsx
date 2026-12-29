@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowRight, CalendarCheck, CheckCircle2, MapPin } from "lucide-react";
+import { ArrowRight, CalendarCheck, CheckCircle2, Loader2, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { formatRentangPeriodePanjang, formatTanggalPanjang } from "@/lib/utils";
@@ -88,6 +88,7 @@ function PlacementsInner() {
     title: string;
     description: string;
   } | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!selectedIp) return;
@@ -119,22 +120,27 @@ function PlacementsInner() {
       toast.error("Lengkapi seluruh isian penempatan terlebih dahulu.");
       return;
     }
-    const res = await updatePlacement({
-      internId: selectedInternId,
-      unitId,
-      mentorId,
-      baseLocationId,
-      startDate,
-      endDate,
-    });
-    if (!res.ok) {
-      toast.error(res.message);
-      return;
+    setSaving(true);
+    try {
+      const res = await updatePlacement({
+        internId: selectedInternId,
+        unitId,
+        mentorId,
+        baseLocationId,
+        startDate,
+        endDate,
+      });
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      setSavedDialog({
+        title: "Penempatan tersimpan",
+        description: `Data penempatan utama untuk ${selectedIntern?.fullName ?? "peserta"} berhasil diperbarui.`,
+      });
+    } finally {
+      setSaving(false);
     }
-    setSavedDialog({
-      title: "Penempatan tersimpan",
-      description: `Data penempatan utama untuk ${selectedIntern?.fullName ?? "peserta"} berhasil diperbarui.`,
-    });
   };
 
   const handleSaveField = async (e: React.FormEvent) => {
@@ -143,21 +149,26 @@ function PlacementsInner() {
       toast.error("Lengkapi seluruh isian tugas lapangan terlebih dahulu.");
       return;
     }
-    const res = await addFieldAssignment({
-      internId: selectedInternId,
-      locationId: fieldLocId,
-      startDate: fieldStart,
-      endDate: fieldEnd,
-    });
-    if (!res.ok) {
-      toast.error(res.message);
-      return;
+    setSaving(true);
+    try {
+      const res = await addFieldAssignment({
+        internId: selectedInternId,
+        locationId: fieldLocId,
+        startDate: fieldStart,
+        endDate: fieldEnd,
+      });
+      if (!res.ok) {
+        toast.error(res.message);
+        return;
+      }
+      const loc = db.locations.find((l) => l.id === fieldLocId);
+      setSavedDialog({
+        title: "Penugasan disimpan",
+        description: `Tugas lapangan ${selectedIntern?.fullName ?? "peserta"} di ${loc?.name ?? "lokasi lapangan"} berhasil disimpan.`,
+      });
+    } finally {
+      setSaving(false);
     }
-    const loc = db.locations.find((l) => l.id === fieldLocId);
-    setSavedDialog({
-      title: "Penugasan disimpan",
-      description: `Tugas lapangan ${selectedIntern?.fullName ?? "peserta"} di ${loc?.name ?? "lokasi lapangan"} berhasil disimpan.`,
-    });
   };
 
   const handleClearForm = () => {
@@ -400,12 +411,14 @@ function PlacementsInner() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={saving}
                 onClick={handleClearForm}
               >
                 Batal
               </Button>
-              <Button type="submit" className="min-w-[128px]">
-                Simpan
+              <Button type="submit" className="min-w-[128px]" disabled={saving}>
+                {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                {saving ? "Menyimpan..." : "Simpan"}
               </Button>
             </div>
           </form>
