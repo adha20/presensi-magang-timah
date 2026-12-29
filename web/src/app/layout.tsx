@@ -32,7 +32,7 @@ export default function RootLayout({
         <AppStoreProvider>
           {children}
           <Toaster
-            position="bottom-right"
+            position="top-center"
             richColors
             toastOptions={{
               className: "font-sans border border-border-default",

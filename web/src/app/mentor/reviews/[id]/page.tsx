@@ -7,7 +7,7 @@ import {
   ArrowLeft,
   BookOpenText,
   Check,
-  ChevronRight,
+  Eye,
   Image as ImageIcon,
   X,
 } from "lucide-react";
@@ -187,7 +187,7 @@ export default function MentorReviewDetailPage() {
               </span>
               <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-action-blue">
                 Lihat foto
-                <ChevronRight className="h-4 w-4 text-text-subtle" />
+                <Eye className="h-4 w-4 text-action-blue" />
               </span>
             </button>
           )}

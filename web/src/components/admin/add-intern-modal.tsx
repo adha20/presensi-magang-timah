@@ -2,8 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, Sparkles } from "lucide-react";
-import { toast } from "sonner";
+import { CheckCircle2, Eye, EyeOff, Sparkles } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -31,7 +30,6 @@ export function AddInternModal({
   onOpenChange: (open: boolean) => void;
 }) {
   const { db, addIntern } = useAppStore();
-  const mentors = db.users.filter((u) => u.role === "mentor");
   const nextNum = db.users.filter((u) => u.role === "intern").length + 1;
 
   const [fullName, setFullName] = useState("");
@@ -40,10 +38,8 @@ export function AddInternModal({
   const [internCode, setInternCode] = useState(
     `MG-${String(nextNum).padStart(3, "0")}`
   );
-  const [mentorId, setMentorId] = useState(mentors[0]?.id ?? "");
-  const [baseLocationId, setBaseLocationId] = useState(
-    db.locations[0]?.id ?? ""
-  );
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [startDate, setStartDate] = useState("2026-12-01");
   const [endDate, setEndDate] = useState("2026-12-31");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -52,6 +48,8 @@ export function AddInternModal({
   const reset = () => {
     setFullName("");
     setEmail("");
+    setPassword("");
+    setShowPassword(false);
     setErrorMsg(null);
     setCreatedName(null);
   };
@@ -61,6 +59,7 @@ export function AddInternModal({
     setFullName("Siti Rahmawati");
     setEmail(`siti.${code.toLowerCase()}@magang.example`);
     setInternCode(code);
+    setPassword("Timah2026!");
     setStartDate("2026-12-01");
     setEndDate("2027-01-31");
     setErrorMsg(null);
@@ -74,8 +73,7 @@ export function AddInternModal({
       email,
       unitId,
       internCode,
-      mentorId,
-      baseLocationId,
+      password,
       startDate,
       endDate,
     });
@@ -84,7 +82,6 @@ export function AddInternModal({
       return;
     }
     setCreatedName(fullName.trim());
-    toast.success("Akun peserta berhasil ditambahkan.");
   };
 
   const handleClose = (nextOpen: boolean) => {
@@ -149,6 +146,33 @@ export function AddInternModal({
                     required
                   />
                 </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="add-password">Kata sandi awal</Label>
+                  <div className="relative">
+                    <Input
+                      id="add-password"
+                      type={showPassword ? "text" : "password"}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Minimal 8 karakter"
+                      className="pr-11"
+                      required
+                      minLength={8}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-brand-navy cursor-pointer"
+                      aria-label={showPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-[18px] w-[18px]" />
+                      ) : (
+                        <Eye className="h-[18px] w-[18px]" />
+                      )}
+                    </button>
+                  </div>
+                </div>
                 <div className="space-y-1.5">
                   <Label>Unit kerja</Label>
                   <Select value={unitId} onValueChange={setUnitId}>
@@ -173,36 +197,6 @@ export function AddInternModal({
                     placeholder="MG-027"
                     required
                   />
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Mentor utama</Label>
-                  <Select value={mentorId} onValueChange={setMentorId}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Pilih mentor" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {mentors.map((m) => (
-                        <SelectItem key={m.id} value={m.id}>
-                          {m.fullName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-1.5">
-                  <Label>Lokasi dasar</Label>
-                  <Select value={baseLocationId} onValueChange={setBaseLocationId}>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Pilih lokasi" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {db.locations.map((l) => (
-                        <SelectItem key={l.id} value={l.id}>
-                          {l.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="add-start">Tanggal mulai</Label>

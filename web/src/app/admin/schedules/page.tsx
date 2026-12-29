@@ -5,7 +5,10 @@ import { ChevronRight, Clock, Info, Pencil, Plus, Timer, Trash2 } from "lucide-r
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { DAY_LABELS } from "@/lib/constants";
-import { getOnTimeLimitHHMM } from "@/lib/attendance-rules";
+import {
+  FRIDAY_SCHEDULE_OVERRIDE,
+  getOnTimeLimitHHMM,
+} from "@/lib/attendance-rules";
 import { formatJamTitik, formatTanggalPendek } from "@/lib/utils";
 import { APP_CONFIG } from "@/lib/config";
 import { Button } from "@/components/ui/button";
@@ -174,17 +177,42 @@ export default function AdminSchedulesPage() {
               </div>
             </div>
 
-            <div className="rounded-[10px] border border-action-blue/15 bg-highlight px-4 py-3.5 flex items-start gap-2.5">
-              <Info className="h-4 w-4 text-action-blue mt-0.5 shrink-0" />
-              <div className="text-[13px] leading-[19px]">
-                <p className="font-semibold text-brand-navy">Batas tepat waktu</p>
-                <p className="text-text-secondary">
-                  Peserta yang masuk hingga pukul{" "}
-                  <span className="font-semibold text-brand-navy tabular-nums">
-                    {onTimeLimit} WIB
-                  </span>{" "}
-                  masih dianggap tepat waktu.
-                </p>
+            <div className="space-y-2.5">
+              <div className="rounded-[10px] border border-action-blue/15 bg-highlight px-4 py-3.5 flex items-start gap-2.5">
+                <Info className="h-4 w-4 text-action-blue mt-0.5 shrink-0" />
+                <div className="text-[13px] leading-[19px]">
+                  <p className="font-semibold text-brand-navy">Batas tepat waktu</p>
+                  <p className="text-text-secondary">
+                    Peserta yang masuk hingga pukul{" "}
+                    <span className="font-semibold text-brand-navy tabular-nums">
+                      {onTimeLimit} WIB
+                    </span>{" "}
+                    masih dianggap tepat waktu.
+                  </p>
+                </div>
+              </div>
+              <div className="rounded-[10px] border border-action-blue/15 bg-highlight px-4 py-3.5 flex items-start gap-2.5">
+                <Info className="h-4 w-4 text-action-blue mt-0.5 shrink-0" />
+                <div className="text-[13px] leading-[19px]">
+                  <p className="font-semibold text-brand-navy">
+                    Jadwal khusus hari Jumat
+                  </p>
+                  <p className="text-text-secondary">
+                    Jam kerja berlaku pukul{" "}
+                    <span className="font-semibold text-brand-navy tabular-nums">
+                      {formatJamTitik(FRIDAY_SCHEDULE_OVERRIDE.checkInTime)} – {formatJamTitik(FRIDAY_SCHEDULE_OVERRIDE.checkOutTime)} WIB
+                    </span>{" "}
+                    (batas tepat waktu{" "}
+                    <span className="font-semibold text-brand-navy tabular-nums">
+                      {getOnTimeLimitHHMM(
+                        FRIDAY_SCHEDULE_OVERRIDE.checkInTime,
+                        currentSchedule.toleranceMinutes
+                      )}{" "}
+                      WIB
+                    </span>
+                    ).
+                  </p>
+                </div>
               </div>
             </div>
           </div>

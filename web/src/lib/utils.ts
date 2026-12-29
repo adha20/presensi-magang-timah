@@ -114,6 +114,15 @@ export function formatNowWibTime(): string {
   return formatted.replace(":", ".");
 }
 
+export function getCurrentDateIsoWib(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
 export function getAvatarPalette(seed: string): { bg: string; text: string } {
   const palettes = [
     { bg: "#E0ECFF", text: "#2052A0" },

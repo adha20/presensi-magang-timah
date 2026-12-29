@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import {
   Calendar,
   ChevronDown,
-  ChevronRight,
+  Eye,
   Download,
   ListFilter,
   X,
@@ -117,7 +117,10 @@ function AdminReportsInner() {
         </div>
         <div className="flex items-center gap-2.5">
           <Button asChild>
-            <Link href="/admin/reports/requests">Pantau Pengajuan</Link>
+            <Link href="/admin/reports/requests">
+              <Eye className="h-4 w-4" />
+              Lihat Pengajuan
+            </Link>
           </Button>
           <Button disabled={rows.length === 0} onClick={() => setExportOpen(true)}>
             <Download className="h-4 w-4" />
@@ -186,13 +189,12 @@ function AdminReportsInner() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-border-default text-[12px] font-medium text-text-secondary">
-                <th className="px-6 py-3 font-medium">Nama peserta</th>
-                <th className="px-4 py-3 font-medium">Lokasi</th>
-                <th className="px-4 py-3 font-medium">Masuk</th>
-                <th className="px-4 py-3 font-medium">Pulang</th>
-                <th className="px-4 py-3 font-medium">Jurnal</th>
-                <th className="px-4 py-3 font-medium">Status harian</th>
-                <th className="w-10 px-4 py-3" />
+                <th className="w-[26%] pl-6 pr-4 py-3 font-medium">Nama peserta</th>
+                <th className="w-[20%] px-4 py-3 font-medium">Lokasi</th>
+                <th className="w-[12%] px-4 py-3 font-medium">Masuk</th>
+                <th className="w-[12%] px-4 py-3 font-medium">Pulang</th>
+                <th className="w-[14%] px-4 py-3 font-medium">Jurnal</th>
+                <th className="w-[16%] pl-4 pr-6 py-3 font-medium text-left">Status harian</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-default text-[14px]">
@@ -247,22 +249,18 @@ function AdminReportsInner() {
                       <span className="text-text-muted">Belum diisi</span>
                     )}
                   </td>
-                  <td className="px-4 py-3.5">
+                  <td className="pl-4 pr-6 py-3.5 text-left">
                     <DailyStatusBadge
                       status={r.day.dailyStatus}
                       leaveStatus={r.day.leaveStatus}
                       leaveRequestStatus={r.day.leaveRequestStatus}
-                      isCorrected={r.day.isCorrected}
                     />
-                  </td>
-                  <td className="px-4 py-3.5 text-right text-text-subtle">
-                    <ChevronRight className="h-4 w-4 inline-block" />
                   </td>
                 </tr>
               ))}
               {pagedRows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-6 py-14 text-center">
+                  <td colSpan={6} className="px-6 py-14 text-center">
                     <p className="text-[14px] font-medium text-brand-navy">
                       Tidak ada data presensi pada filter yang dipilih.
                     </p>

@@ -7,7 +7,7 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
-  ChevronRight,
+  Eye,
   FileText,
   X,
 } from "lucide-react";
@@ -182,7 +182,7 @@ export default function MentorLeaveDetailPage() {
             </span>
             <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-action-blue">
               Lihat surat
-              <ChevronRight className="h-4 w-4 text-text-subtle" />
+              <Eye className="h-4 w-4 text-action-blue" />
             </span>
           </button>
         </div>

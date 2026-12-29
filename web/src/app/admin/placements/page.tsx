@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowRight, CalendarCheck, MapPin } from "lucide-react";
+import { ArrowRight, CalendarCheck, CheckCircle2, MapPin } from "lucide-react";
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { formatRentangPeriodePanjang, formatTanggalPanjang } from "@/lib/utils";
@@ -10,6 +10,11 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -70,6 +75,12 @@ function PlacementsInner() {
   const [fieldStart, setFieldStart] = useState("2026-12-28");
   const [fieldEnd, setFieldEnd] = useState("2026-12-29");
 
+  // Centered success modal state
+  const [savedDialog, setSavedDialog] = useState<{
+    title: string;
+    description: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!selectedIp) return;
     setUnitId(selectedIp.unitId);
@@ -96,6 +107,10 @@ function PlacementsInner() {
 
   const handleSaveBase = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!unitId || !mentorId || !baseLocationId || !startDate || !endDate) {
+      toast.error("Lengkapi seluruh isian penempatan terlebih dahulu.");
+      return;
+    }
     const res = updatePlacement({
       internId: selectedInternId,
       unitId,
@@ -108,11 +123,18 @@ function PlacementsInner() {
       toast.error(res.message);
       return;
     }
-    toast.success("Data penempatan utama tersimpan.");
+    setSavedDialog({
+      title: "Penempatan tersimpan",
+      description: `Data penempatan utama untuk ${selectedIntern?.fullName ?? "peserta"} berhasil diperbarui.`,
+    });
   };
 
   const handleSaveField = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!fieldLocId || !fieldStart || !fieldEnd) {
+      toast.error("Lengkapi seluruh isian tugas lapangan terlebih dahulu.");
+      return;
+    }
     const res = addFieldAssignment({
       internId: selectedInternId,
       locationId: fieldLocId,
@@ -123,7 +145,25 @@ function PlacementsInner() {
       toast.error(res.message);
       return;
     }
-    toast.success("Penugasan lapangan tersimpan.");
+    const loc = db.locations.find((l) => l.id === fieldLocId);
+    setSavedDialog({
+      title: "Penugasan disimpan",
+      description: `Tugas lapangan ${selectedIntern?.fullName ?? "peserta"} di ${loc?.name ?? "lokasi lapangan"} berhasil disimpan.`,
+    });
+  };
+
+  const handleClearForm = () => {
+    if (tab === "base") {
+      setUnitId("");
+      setMentorId("");
+      setBaseLocationId("");
+      setStartDate("");
+      setEndDate("");
+    } else {
+      setFieldLocId("");
+      setFieldStart("");
+      setFieldEnd("");
+    }
   };
 
   const handleCheckDec23 = () => {
@@ -333,11 +373,17 @@ function PlacementsInner() {
                   </div>
                 </div>
                 <p className="text-[13px] text-text-secondary">
-                  Lokasi kembali ke {baseLocObj?.name ?? "Kantor Pusat"} pada{" "}
-                  <span className="font-medium text-text-primary">
-                    {returnDateText}
-                  </span>
-                  .
+                  {returnDateText ? (
+                    <>
+                      Lokasi kembali ke {baseLocObj?.name ?? "Kantor Pusat"} pada{" "}
+                      <span className="font-medium text-text-primary">
+                        {returnDateText}
+                      </span>
+                      .
+                    </>
+                  ) : (
+                    "Pilih rentang tanggal tugas lapangan sesuai periode magang."
+                  )}
                 </p>
               </>
             )}
@@ -346,7 +392,7 @@ function PlacementsInner() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setTab("base")}
+                onClick={handleClearForm}
               >
                 Batal
               </Button>
@@ -359,19 +405,21 @@ function PlacementsInner() {
 
         {/* Ringkasan Peserta Card */}
         <div className="xl:col-span-4 space-y-4">
-          <div className="rounded-[14px] border border-border-default bg-white p-6 space-y-5">
-            <h2 className="text-[16px] font-bold text-brand-navy">
-              Ringkasan peserta
-            </h2>
+          <div className="rounded-[14px] border border-border-default bg-white overflow-hidden">
+            <div className="px-6 py-4 border-b border-border-default">
+              <h2 className="text-[16px] font-bold text-brand-navy">
+                Ringkasan peserta
+              </h2>
+            </div>
 
             {selectedIntern && (
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3.5 px-6 py-4 bg-surface-subtle/60 border-b border-border-default">
                 <UserAvatar
                   name={selectedIntern.fullName}
                   seed={selectedIntern.id}
                 />
-                <div>
-                  <p className="text-[15px] font-bold text-brand-navy">
+                <div className="min-w-0">
+                  <p className="text-[15px] font-bold text-brand-navy truncate">
                     {selectedIntern.fullName}
                   </p>
                   <p className="text-[12px] text-text-muted">
@@ -381,10 +429,12 @@ function PlacementsInner() {
               </div>
             )}
 
-            <div className="space-y-4 text-[13px]">
-              <div>
-                <p className="text-text-muted">Periode magang</p>
-                <p className="mt-0.5 font-semibold text-brand-navy">
+            <div className="divide-y divide-border-default text-[13px]">
+              <div className="px-6 py-4">
+                <p className="text-[12px] font-medium text-text-muted">
+                  Periode magang
+                </p>
+                <p className="mt-1 font-semibold text-brand-navy">
                   {selectedIp
                     ? formatRentangPeriodePanjang(
                         selectedIp.startDate,
@@ -393,33 +443,39 @@ function PlacementsInner() {
                     : "-"}
                 </p>
               </div>
-              <div>
-                <p className="text-text-muted">Lokasi dasar</p>
-                <p className="mt-0.5 font-semibold text-brand-navy flex items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5 text-text-muted" />
-                  {baseLocObj
-                    ? `${baseLocObj.name}, ${baseLocObj.region}`
-                    : "-"}
+              <div className="px-6 py-4">
+                <p className="text-[12px] font-medium text-text-muted">
+                  Lokasi dasar
+                </p>
+                <p className="mt-1 font-semibold text-brand-navy flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 text-action-blue shrink-0" />
+                  <span>
+                    {baseLocObj
+                      ? `${baseLocObj.name}, ${baseLocObj.region}`
+                      : "-"}
+                  </span>
                 </p>
               </div>
-              <div>
-                <p className="text-text-muted">Penugasan lapangan</p>
+              <div className="px-6 py-4">
+                <p className="text-[12px] font-medium text-text-muted">
+                  Penugasan lapangan
+                </p>
                 {latestField ? (
                   <>
-                    <p className="mt-0.5 font-semibold text-brand-navy">
+                    <p className="mt-1 font-semibold text-brand-navy">
                       {formatRentangPeriodePanjang(
                         latestField.startDate,
                         latestField.endDate
                       )}
                     </p>
-                    <p className="text-text-secondary">
+                    <p className="mt-0.5 text-text-secondary">
                       {latestFieldLoc
                         ? `${latestFieldLoc.name}, ${latestFieldLoc.region}`
                         : "-"}
                     </p>
                   </>
                 ) : (
-                  <p className="mt-0.5 font-medium text-text-muted">
+                  <p className="mt-1 font-medium text-text-muted">
                     Belum ada penugasan lapangan
                   </p>
                 )}
@@ -427,11 +483,11 @@ function PlacementsInner() {
             </div>
 
             {tab === "base" && (
-              <div className="pt-2 border-t border-border-default">
+              <div className="px-6 py-4 border-t border-border-default bg-surface-subtle/40">
                 <button
                   type="button"
                   onClick={() => setTab("field")}
-                  className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-brand-navy hover:text-action-blue cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-action-blue hover:text-brand-navy cursor-pointer transition-colors"
                 >
                   Lihat tugas lapangan
                   <ArrowRight className="h-4 w-4" />
@@ -453,6 +509,34 @@ function PlacementsInner() {
           )}
         </div>
       </div>
+
+      {/* Modal Pop-up Berhasil Disimpan (di tengah layar) */}
+      <Dialog
+        open={Boolean(savedDialog)}
+        onOpenChange={(v) => !v && setSavedDialog(null)}
+      >
+        <DialogContent className="max-w-[440px]">
+          {savedDialog && (
+            <div className="px-8 py-9 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-status-success-bg text-status-success">
+                <CheckCircle2 className="h-7 w-7" />
+              </div>
+              <DialogTitle className="mt-4 text-[19px] font-bold text-brand-navy">
+                {savedDialog.title}
+              </DialogTitle>
+              <p className="mt-1.5 text-[14px] leading-[21px] text-text-secondary">
+                {savedDialog.description}
+              </p>
+              <Button
+                className="mt-6 min-w-[160px]"
+                onClick={() => setSavedDialog(null)}
+              >
+                Kembali ke penempatan
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

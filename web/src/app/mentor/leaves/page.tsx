@@ -1,16 +1,25 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ChevronRight, Lock } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Eye, Lock } from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { APP_CONFIG } from "@/lib/config";
-import { formatHariTanggal } from "@/lib/utils";
+import { formatHariTanggal, getCurrentDateIsoWib } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { RequestStatusBadge } from "@/components/shared/status-badge";
 
 export default function MentorLeavesPage() {
+  const router = useRouter();
   const { db, session } = useAppStore();
+  const [liveDateIso, setLiveDateIso] = useState<string>(
+    APP_CONFIG.SIMULATION_TODAY_WIB
+  );
+
+  useEffect(() => {
+    setLiveDateIso(getCurrentDateIsoWib());
+  }, []);
   const mentorId =
     session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
   const userMap = useMemo(
@@ -28,7 +37,7 @@ export default function MentorLeavesPage() {
           Izin & sakit
         </h1>
         <p className="mt-1 text-[14px] text-text-secondary">
-          Peserta bimbingan &nbsp;/&nbsp; {formatHariTanggal(APP_CONFIG.SIMULATION_TODAY_WIB)}
+          Peserta bimbingan &nbsp;/&nbsp; {formatHariTanggal(liveDateIso)}
         </p>
       </div>
 
@@ -60,7 +69,8 @@ export default function MentorLeavesPage() {
                 return (
                   <tr
                     key={lv.id}
-                    className="hover:bg-surface-subtle transition-colors"
+                    onClick={() => router.push(`/mentor/leaves/${lv.id}`)}
+                    className="hover:bg-surface-subtle transition-colors cursor-pointer"
                   >
                     <td className="px-6 py-3.5">
                       <div className="flex items-center gap-3">
@@ -93,10 +103,11 @@ export default function MentorLeavesPage() {
                     <td className="px-6 py-3.5 text-right">
                       <Link
                         href={`/mentor/leaves/${lv.id}`}
+                        onClick={(e) => e.stopPropagation()}
                         className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-brand-navy hover:text-action-blue"
                       >
                         {lv.status === "pending" ? "Tinjau" : "Detail"}
-                        <ChevronRight className="h-4 w-4 text-text-subtle" />
+                        <Eye className="h-4 w-4 text-action-blue" />
                       </Link>
                     </td>
                   </tr>

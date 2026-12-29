@@ -51,16 +51,37 @@ interface AppStoreContextValue {
     email: string;
     unitId: string;
     internCode: string;
-    mentorId: string;
-    baseLocationId: string;
+    password?: string;
+    mentorId?: string;
+    baseLocationId?: string;
     startDate: string;
     endDate: string;
   }) => ActionResult;
+  updateIntern: (payload: {
+    internId: string;
+    fullName: string;
+    email: string;
+    unitId: string;
+    internCode: string;
+    accessStatus: UserProfile["accessStatus"];
+    newPassword?: string;
+  }) => ActionResult;
+  deleteIntern: (internId: string) => ActionResult;
   inviteMentor: (payload: {
     fullName: string;
     email: string;
     unitId: string;
+    password?: string;
   }) => ActionResult;
+  updateMentor: (payload: {
+    mentorId: string;
+    fullName: string;
+    email: string;
+    unitId: string;
+    accessStatus: UserProfile["accessStatus"];
+    newPassword?: string;
+  }) => ActionResult;
+  deleteMentor: (mentorId: string) => ActionResult;
   updateInternshipPeriod: (
     internshipId: string,
     startDate: string,
@@ -95,6 +116,7 @@ interface AppStoreContextValue {
   saveLocation: (
     payload: Omit<LocationItem, "id" | "unitId"> & { id?: string; unitId?: string }
   ) => ActionResult<LocationItem>;
+  deleteLocation: (locationId: string) => ActionResult;
   updateSchedule: (payload: WorkSchedule) => ActionResult;
   addHoliday: (payload: Omit<HolidayItem, "id">) => ActionResult;
   deleteHoliday: (holidayId: string) => ActionResult;
@@ -189,14 +211,22 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       email: string;
       unitId: string;
       internCode: string;
-      mentorId: string;
-      baseLocationId: string;
+      password?: string;
+      mentorId?: string;
+      baseLocationId?: string;
       startDate: string;
       endDate: string;
     }): ActionResult => {
       const emailNorm = payload.email.trim().toLowerCase();
       if (!payload.fullName.trim() || !emailNorm || !payload.internCode.trim()) {
         return { ok: false, code: 422, message: "Semua kolom wajib diisi." };
+      }
+      if (payload.password !== undefined && payload.password.length > 0 && payload.password.length < 8) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Kata sandi minimal 8 karakter.",
+        };
       }
       if (payload.endDate < payload.startDate) {
         return {
@@ -214,6 +244,15 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
+      const defaultMentorId =
+        payload.mentorId ||
+        db.users.find((u) => u.role === "mentor" && u.unitId === payload.unitId)
+          ?.id ||
+        db.users.find((u) => u.role === "mentor")?.id ||
+        "";
+      const defaultLocationId =
+        payload.baseLocationId || db.locations[0]?.id || "";
+
       const newUserId = `int-${Date.now()}`;
       const newIpId = `ip-${payload.internCode.toLowerCase()}-${Date.now()}`;
       const newUser: UserProfile = {
@@ -225,6 +264,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         internCode: payload.internCode.trim().toUpperCase(),
         isActive: true,
         accessStatus: "aktif",
+        demoPassword: payload.password?.trim() || "password123",
       };
 
       setDb((prev) => ({
@@ -234,9 +274,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           {
             id: newIpId,
             internId: newUserId,
-            mentorId: payload.mentorId,
+            mentorId: defaultMentorId,
             unitId: payload.unitId,
-            baseLocationId: payload.baseLocationId,
+            baseLocationId: defaultLocationId,
             startDate: payload.startDate,
             endDate: payload.endDate,
             isActive: true,
@@ -249,7 +289,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             internshipId: newIpId,
             internId: newUserId,
             date: APP_CONFIG.SIMULATION_TODAY_WIB,
-            locationId: payload.baseLocationId,
+            locationId: defaultLocationId,
             effectiveInTime: null,
             effectiveOutTime: null,
             isCorrected: false,
@@ -271,14 +311,128 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
       return { ok: true, message: "Akun peserta berhasil dibuat." };
     },
+    [db.locations, db.users, session?.user]
+  );
+
+  const updateIntern = useCallback(
+    (payload: {
+      internId: string;
+      fullName: string;
+      email: string;
+      unitId: string;
+      internCode: string;
+      accessStatus: UserProfile["accessStatus"];
+      newPassword?: string;
+    }): ActionResult => {
+      const emailNorm = payload.email.trim().toLowerCase();
+      if (!payload.fullName.trim() || !emailNorm || !payload.internCode.trim()) {
+        return { ok: false, code: 422, message: "Semua kolom wajib diisi." };
+      }
+      const nextPwd = payload.newPassword?.trim();
+      if (nextPwd && nextPwd.length < 8) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Kata sandi baru minimal 8 karakter.",
+        };
+      }
+      const duplicate = db.users.some(
+        (u) => u.id !== payload.internId && u.email.toLowerCase() === emailNorm
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          code: 409,
+          message: "Email sudah digunakan akun lain (konflik 409).",
+        };
+      }
+      const codeUpper = payload.internCode.trim().toUpperCase();
+      setDb((prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.id === payload.internId
+            ? {
+                ...u,
+                fullName: payload.fullName.trim(),
+                email: emailNorm,
+                unitId: payload.unitId,
+                internCode: codeUpper,
+                accessStatus: payload.accessStatus,
+                ...(nextPwd ? { demoPassword: nextPwd } : {}),
+              }
+            : u
+        ),
+        internships: prev.internships.map((i) =>
+          i.internId === payload.internId ? { ...i, unitId: payload.unitId } : i
+        ),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            nextPwd ? "Ubah akun & sandi" : "Ubah akun",
+            `Peserta · ${codeUpper} (${payload.fullName.trim()})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return {
+        ok: true,
+        message: nextPwd
+          ? "Data akun dan kata sandi peserta berhasil diperbarui."
+          : "Data akun peserta berhasil diperbarui.",
+      };
+    },
+    [db.users, session?.user]
+  );
+
+  const deleteIntern = useCallback(
+    (internId: string): ActionResult => {
+      const target = db.users.find((u) => u.id === internId && u.role === "intern");
+      if (!target) {
+        return { ok: false, code: 422, message: "Akun peserta tidak ditemukan." };
+      }
+      setDb((prev) => ({
+        ...prev,
+        users: prev.users.filter((u) => u.id !== internId),
+        internships: prev.internships.filter((i) => i.internId !== internId),
+        fieldAssignments: prev.fieldAssignments.filter(
+          (fa) => fa.internId !== internId
+        ),
+        attendanceDays: prev.attendanceDays.filter((d) => d.internId !== internId),
+        dailyLogs: prev.dailyLogs.filter((l) => l.internId !== internId),
+        reviewRequests: prev.reviewRequests.filter((r) => r.internId !== internId),
+        leaveRequests: prev.leaveRequests.filter((l) => l.internId !== internId),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Hapus akun",
+            `Peserta · ${target.internCode ?? "-"} (${target.fullName})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true, message: `Akun ${target.fullName} berhasil dihapus.` };
+    },
     [db.users, session?.user]
   );
 
   const inviteMentor = useCallback(
-    (payload: { fullName: string; email: string; unitId: string }): ActionResult => {
+    (payload: {
+      fullName: string;
+      email: string;
+      unitId: string;
+      password?: string;
+    }): ActionResult => {
       const emailNorm = payload.email.trim().toLowerCase();
       if (!payload.fullName.trim() || !emailNorm) {
         return { ok: false, code: 422, message: "Nama lengkap dan email wajib diisi." };
+      }
+      const initPwd = payload.password?.trim();
+      if (initPwd && initPwd.length < 8) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Kata sandi minimal 8 karakter.",
+        };
       }
       if (db.users.some((u) => u.email.toLowerCase() === emailNorm)) {
         return {
@@ -295,7 +449,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         unitId: payload.unitId,
         isActive: true,
         accessStatus: "aktif",
-        demoPassword: "password123",
+        demoPassword: initPwd || "password123",
       };
       setDb((prev) => ({
         ...prev,
@@ -312,6 +466,103 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       return { ok: true, message: "Undangan mentor berhasil dikirim (simulasi)." };
     },
     [db.users, session?.user]
+  );
+
+  const updateMentor = useCallback(
+    (payload: {
+      mentorId: string;
+      fullName: string;
+      email: string;
+      unitId: string;
+      accessStatus: UserProfile["accessStatus"];
+      newPassword?: string;
+    }): ActionResult => {
+      const emailNorm = payload.email.trim().toLowerCase();
+      if (!payload.fullName.trim() || !emailNorm) {
+        return { ok: false, code: 422, message: "Nama lengkap dan email wajib diisi." };
+      }
+      const nextPwd = payload.newPassword?.trim();
+      if (nextPwd && nextPwd.length < 8) {
+        return {
+          ok: false,
+          code: 422,
+          message: "Kata sandi baru minimal 8 karakter.",
+        };
+      }
+      const duplicate = db.users.some(
+        (u) => u.id !== payload.mentorId && u.email.toLowerCase() === emailNorm
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          code: 409,
+          message: "Email sudah digunakan akun lain (konflik 409).",
+        };
+      }
+      setDb((prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.id === payload.mentorId
+            ? {
+                ...u,
+                fullName: payload.fullName.trim(),
+                email: emailNorm,
+                unitId: payload.unitId,
+                accessStatus: payload.accessStatus,
+                ...(nextPwd ? { demoPassword: nextPwd } : {}),
+              }
+            : u
+        ),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            nextPwd ? "Ubah akun & sandi" : "Ubah akun",
+            `Mentor · ${payload.fullName.trim()} (${emailNorm})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return {
+        ok: true,
+        message: nextPwd
+          ? "Data akun dan kata sandi mentor berhasil diperbarui."
+          : "Data akun mentor berhasil diperbarui.",
+      };
+    },
+    [db.users, session?.user]
+  );
+
+  const deleteMentor = useCallback(
+    (mentorId: string): ActionResult => {
+      const target = db.users.find((u) => u.id === mentorId && u.role === "mentor");
+      if (!target) {
+        return { ok: false, code: 422, message: "Akun mentor tidak ditemukan." };
+      }
+      const activeMentees = db.internships.filter(
+        (i) => i.mentorId === mentorId && i.isActive
+      ).length;
+      if (activeMentees > 0) {
+        return {
+          ok: false,
+          code: 409,
+          message: `${target.fullName} masih membimbing ${activeMentees} peserta aktif. Pindahkan bimbingan melalui menu Ganti mentor terlebih dahulu.`,
+        };
+      }
+      setDb((prev) => ({
+        ...prev,
+        users: prev.users.filter((u) => u.id !== mentorId),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Hapus akun",
+            `Mentor · ${target.fullName} (${target.email})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true, message: `Akun mentor ${target.fullName} berhasil dihapus.` };
+    },
+    [db.internships, db.users, session?.user]
   );
 
   const updateInternshipPeriod = useCallback(
@@ -602,6 +853,49 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     [session?.user]
   );
 
+  const deleteLocation = useCallback(
+    (locationId: string): ActionResult => {
+      const target = db.locations.find((l) => l.id === locationId);
+      if (!target) {
+        return { ok: false, code: 422, message: "Lokasi tidak ditemukan." };
+      }
+      const usedByInternship = db.internships.filter(
+        (i) => i.isActive && i.baseLocationId === locationId
+      ).length;
+      if (usedByInternship > 0) {
+        return {
+          ok: false,
+          code: 409,
+          message: `Lokasi ${target.name} masih digunakan sebagai lokasi dasar oleh ${usedByInternship} peserta aktif. Pindahkan penempatan peserta terlebih dahulu.`,
+        };
+      }
+      const usedByField = db.fieldAssignments.filter(
+        (fa) => fa.locationId === locationId
+      ).length;
+      if (usedByField > 0) {
+        return {
+          ok: false,
+          code: 409,
+          message: `Lokasi ${target.name} masih tercatat pada ${usedByField} penugasan lapangan.`,
+        };
+      }
+      setDb((prev) => ({
+        ...prev,
+        locations: prev.locations.filter((l) => l.id !== locationId),
+        auditLogs: [
+          makeAudit(
+            session?.user ?? null,
+            "Hapus lokasi",
+            `${target.name} (${target.region})`
+          ),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true, message: `Lokasi ${target.name} berhasil dihapus.` };
+    },
+    [db.fieldAssignments, db.internships, db.locations, session?.user]
+  );
+
   const updateSchedule = useCallback(
     (payload: WorkSchedule): ActionResult => {
       const err = validateScheduleTimes(payload.checkInTime, payload.checkOutTime);
@@ -753,7 +1047,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               next.effectiveInTime = req.proposedTime;
               next.isCorrected = true;
               next.inStatus = "sah";
-              next.lateMinutes = calculateLateMinutes(req.proposedTime, schedule);
+              next.lateMinutes = calculateLateMinutes(
+                req.proposedTime,
+                schedule,
+                d.date
+              );
             } else if (req.type === "koreksi_pulang" && req.proposedTime) {
               next.originalOutTime = d.effectiveOutTime;
               next.effectiveOutTime = req.proposedTime;
@@ -956,13 +1254,18 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       addIntern,
+      updateIntern,
+      deleteIntern,
       inviteMentor,
+      updateMentor,
+      deleteMentor,
       updateInternshipPeriod,
       updatePlacement,
       addFieldAssignment,
       checkFieldConflict,
       transferMentor,
       saveLocation,
+      deleteLocation,
       updateSchedule,
       addHoliday,
       deleteHoliday,
@@ -981,13 +1284,18 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       markNotificationRead,
       markAllNotificationsRead,
       addIntern,
+      updateIntern,
+      deleteIntern,
       inviteMentor,
+      updateMentor,
+      deleteMentor,
       updateInternshipPeriod,
       updatePlacement,
       addFieldAssignment,
       checkFieldConflict,
       transferMentor,
       saveLocation,
+      deleteLocation,
       updateSchedule,
       addHoliday,
       deleteHoliday,

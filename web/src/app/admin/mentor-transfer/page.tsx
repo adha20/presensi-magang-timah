@@ -95,7 +95,6 @@ export default function AdminMentorTransferPage() {
       movedCases: res.data?.movedCases ?? openCasesCount,
       newMentorName: newMentor?.fullName ?? "-",
     });
-    toast.success("Pergantian mentor berhasil dan tercatat di log audit.");
   };
 
   return (

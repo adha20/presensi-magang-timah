@@ -2,7 +2,6 @@
 
 import React, { useMemo, useState } from "react";
 import { CheckCircle2, ScanFace, TriangleAlert } from "lucide-react";
-import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -49,7 +48,7 @@ export default function AdminFaceEnrollmentPage() {
           Pendaftaran wajah
         </h1>
         <p className="mt-1 text-[14px] text-text-secondary">
-          Tahap lanjutan P2 · Simulasi tanpa akses kamera atau penyimpanan biometrik.
+          Simulasi tanpa akses kamera atau penyimpanan biometrik.
         </p>
       </div>
 
@@ -105,7 +104,7 @@ export default function AdminFaceEnrollmentPage() {
             </div>
 
             <p className="text-[13px] leading-[20px] text-text-secondary">
-              Pendaftaran wajah bersifat opsional dalam prototipe ini. Presensi tetap tersedia melalui foto langsung dan lokasi (tahap P0).
+              Pendaftaran wajah bersifat opsional dalam prototipe ini. Presensi tetap tersedia melalui foto langsung dan lokasi.
             </p>
           </div>
 
@@ -166,7 +165,6 @@ export default function AdminFaceEnrollmentPage() {
               onClick={() => {
                 setPreviewOpen(false);
                 setDoneOpen(true);
-                toast.success("Simulasi pendaftaran wajah selesai.");
               }}
             >
               Konfirmasi
@@ -185,7 +183,7 @@ export default function AdminFaceEnrollmentPage() {
               Simulasi selesai
             </h3>
             <p className="mt-1.5 text-[14px] text-text-secondary">
-              Tidak ada data wajah atau templat biometrik yang disimpan pada tahap P0.
+              Tidak ada data wajah atau templat biometrik yang disimpan dalam simulasi ini.
             </p>
             <Button className="mt-6" onClick={() => setDoneOpen(false)}>
               Kembali

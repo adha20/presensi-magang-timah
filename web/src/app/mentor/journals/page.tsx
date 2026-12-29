@@ -2,7 +2,8 @@
 
 import React, { useMemo } from "react";
 import Link from "next/link";
-import { ChevronRight } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Eye } from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { queryAttendanceRows } from "@/services/attendance.service";
 import { APP_CONFIG } from "@/lib/config";
@@ -11,6 +12,7 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { DotPillBadge } from "@/components/shared/status-badge";
 
 export default function MentorJournalsPage() {
+  const router = useRouter();
   const { db, session } = useAppStore();
   const today = APP_CONFIG.SIMULATION_TODAY_WIB;
   const mentorId =
@@ -59,7 +61,12 @@ export default function MentorJournalsPage() {
                 return (
                   <tr
                     key={r.day.id}
-                    className="hover:bg-surface-subtle transition-colors"
+                    onClick={() => {
+                      if (journal) router.push(`/mentor/journals/${journal.id}`);
+                    }}
+                    className={`hover:bg-surface-subtle transition-colors ${
+                      journal ? "cursor-pointer" : ""
+                    }`}
                   >
                     <td className="px-6 py-3.5">
                       <div className="flex items-center gap-3">
@@ -81,6 +88,7 @@ export default function MentorJournalsPage() {
                       {journal ? (
                         <Link
                           href={`/mentor/journals/${journal.id}`}
+                          onClick={(e) => e.stopPropagation()}
                           className="font-medium text-text-primary hover:text-action-blue"
                         >
                           {journal.title}
@@ -109,12 +117,13 @@ export default function MentorJournalsPage() {
                       {journal ? (
                         <Link
                           href={`/mentor/journals/${journal.id}`}
+                          onClick={(e) => e.stopPropagation()}
                           aria-label={`Baca jurnal ${r.intern.fullName}`}
                         >
-                          <ChevronRight className="h-4 w-4 inline-block" />
+                          <Eye className="h-4 w-4 inline-block" />
                         </Link>
                       ) : (
-                        <ChevronRight className="h-4 w-4 inline-block opacity-40" />
+                        <Eye className="h-4 w-4 inline-block opacity-35" />
                       )}
                     </td>
                   </tr>

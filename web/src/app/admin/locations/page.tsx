@@ -1,8 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { Building2, ChevronRight, MapPin, Pencil, Plus } from "lucide-react";
-import { toast } from "sonner";
+import {
+  Building2,
+  CheckCircle2,
+  Eye,
+  MapPin,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { ActiveFlagBadge } from "@/components/shared/status-badge";
 import { RadiusMapIllustration } from "@/components/shared/radius-map-illustration";
@@ -27,7 +34,7 @@ import { cn } from "@/lib/utils";
 import type { LocationItem } from "@/types/domain";
 
 export default function AdminLocationsPage() {
-  const { db, saveLocation } = useAppStore();
+  const { db, saveLocation, deleteLocation } = useAppStore();
   const [selectedId, setSelectedId] = useState(
     db.locations[0]?.id ?? "loc-kantor-pusat"
   );
@@ -43,6 +50,13 @@ export default function AdminLocationsPage() {
   const [radius, setRadius] = useState("150");
   const [status, setStatus] = useState<"aktif" | "nonaktif">("aktif");
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [savedInfo, setSavedInfo] = useState<{
+    title: string;
+    description: string;
+  } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<LocationItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const openAdd = () => {
     setEditingId(undefined);
@@ -71,6 +85,7 @@ export default function AdminLocationsPage() {
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    const isEdit = Boolean(editingId);
     const res = saveLocation({
       id: editingId,
       name,
@@ -85,8 +100,30 @@ export default function AdminLocationsPage() {
       return;
     }
     if (res.data) setSelectedId(res.data.id);
-    toast.success("Lokasi & radius berhasil disimpan.");
     setModalOpen(false);
+    setSavedInfo({
+      title: isEdit ? "Lokasi diperbarui" : "Lokasi tersimpan",
+      description: `${res.data?.name ?? name} (${res.data?.region ?? region}) dengan radius ${res.data?.radiusMeters ?? radius} meter berhasil ${isEdit ? "diperbarui" : "ditambahkan"}.`,
+    });
+  };
+
+  const handleConfirmDelete = () => {
+    if (!deleteTarget) return;
+    setDeleteError(null);
+    const res = deleteLocation(deleteTarget.id);
+    if (!res.ok) {
+      setDeleteError(res.message);
+      return;
+    }
+    const deletedName = deleteTarget.name;
+    const deletedRegion = deleteTarget.region;
+    const nextLoc = db.locations.find((l) => l.id !== deleteTarget.id);
+    setSelectedId(nextLoc?.id ?? "");
+    setDeleteTarget(null);
+    setSavedInfo({
+      title: "Lokasi dihapus",
+      description: `Lokasi ${deletedName} (${deletedRegion}) berhasil dihapus dari daftar.`,
+    });
   };
 
   return (
@@ -153,7 +190,7 @@ export default function AdminLocationsPage() {
                         </p>
                       </div>
                     </div>
-                    <ChevronRight className="h-4 w-4 text-text-subtle shrink-0" />
+                    <Eye className="h-4 w-4 text-text-subtle shrink-0" />
                   </button>
                 );
               })}
@@ -208,7 +245,17 @@ export default function AdminLocationsPage() {
               </div>
             </div>
 
-            <div className="mt-6 pt-5 border-t border-border-default flex justify-end">
+            <div className="mt-6 pt-5 border-t border-border-default flex items-center justify-end gap-2.5">
+              <Button
+                variant="destructiveOutline"
+                onClick={() => {
+                  setDeleteError(null);
+                  setDeleteTarget(selected);
+                }}
+              >
+                <Trash2 className="h-4 w-4" />
+                Hapus lokasi
+              </Button>
               <Button onClick={() => openEdit(selected)}>
                 <Pencil className="h-4 w-4" />
                 Edit lokasi
@@ -321,6 +368,89 @@ export default function AdminLocationsPage() {
               <Button type="submit">Simpan lokasi</Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Pop-up Lokasi Tersimpan */}
+      <Dialog
+        open={Boolean(savedInfo)}
+        onOpenChange={(v) => !v && setSavedInfo(null)}
+      >
+        <DialogContent className="max-w-[440px]">
+          {savedInfo && (
+            <div className="px-8 py-9 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-status-success-bg text-status-success">
+                <CheckCircle2 className="h-7 w-7" />
+              </div>
+              <DialogTitle className="mt-4 text-[19px] font-bold text-brand-navy">
+                {savedInfo.title}
+              </DialogTitle>
+              <p className="mt-1.5 text-[14px] leading-[21px] text-text-secondary">
+                {savedInfo.description}
+              </p>
+              <Button
+                className="mt-6 min-w-[150px]"
+                onClick={() => setSavedInfo(null)}
+              >
+                Kembali ke daftar
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Konfirmasi Hapus Lokasi */}
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(v) => {
+          if (!v) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-[460px]">
+          {deleteTarget && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Hapus lokasi?</DialogTitle>
+              </DialogHeader>
+              <div className="px-6 py-5 space-y-4">
+                <p className="text-[14px] leading-[22px] text-text-secondary">
+                  Lokasi{" "}
+                  <span className="font-semibold text-brand-navy">
+                    {deleteTarget.name}
+                  </span>{" "}
+                  ({deleteTarget.region}) akan dihapus dari daftar lokasi presensi dan dicatat pada log audit.
+                </p>
+                {deleteError && (
+                  <p className="rounded-[8px] bg-status-danger-bg px-3.5 py-2.5 text-[13px] font-medium text-[#c93b2f]">
+                    {deleteError}
+                  </p>
+                )}
+              </div>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setDeleteTarget(null);
+                    setDeleteError(null);
+                  }}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={handleConfirmDelete}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Hapus lokasi
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </div>

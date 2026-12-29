@@ -6,8 +6,8 @@ import { useSearchParams } from "next/navigation";
 import {
   Calendar,
   ChevronDown,
-  ChevronRight,
   Download,
+  Eye,
   ListFilter,
   X,
 } from "lucide-react";
@@ -233,7 +233,7 @@ function MentorAttendanceTable({
                     />
                   </td>
                   <td className="px-4 py-3.5 text-right text-text-subtle">
-                    <ChevronRight className="h-4 w-4 inline-block" />
+                    <Eye className="h-4 w-4 inline-block" />
                   </td>
                 </tr>
               ))}
