@@ -180,6 +180,10 @@ export function getDailyStatusLabel(status: DailyStatus): string {
       return "Belum lengkap";
     case "belum_tercatat":
       return "Belum tercatat";
+    case "izin_disetujui":
+      return "Izin disetujui";
+    case "sakit_disetujui":
+      return "Sakit disetujui";
   }
 }
 

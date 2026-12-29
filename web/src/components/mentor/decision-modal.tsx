@@ -23,7 +23,7 @@ interface DecisionModalProps {
   defaultApproveNote: string;
   defaultRejectNote: string;
   impactNote: string;
-  onConfirm: (decision: "approved" | "rejected", reason: string) => void | Promise<boolean | void>;
+  onConfirm: (decision: "approved" | "rejected", reason: string) => void;
 }
 
 export function DecisionModal({
@@ -39,14 +39,12 @@ export function DecisionModal({
   onConfirm,
 }: DecisionModalProps) {
   const [reason, setReason] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open && decision) {
       setReason(decision === "approved" ? defaultApproveNote : defaultRejectNote);
       setError(null);
-      setSubmitting(false);
     }
   }, [open, decision, defaultApproveNote, defaultRejectNote]);
 
@@ -54,21 +52,14 @@ export function DecisionModal({
 
   const isApprove = decision === "approved";
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reason.trim()) {
       setError("Alasan keputusan wajib diisi.");
       return;
     }
-    setSubmitting(true);
-    try {
-      const result = await onConfirm(decision, reason.trim());
-      if (result !== false) {
-        onOpenChange(false);
-      }
-    } finally {
-      setSubmitting(false);
-    }
+    onConfirm(decision, reason.trim());
+    onOpenChange(false);
   };
 
   return (
@@ -120,21 +111,15 @@ export function DecisionModal({
             <Button
               type="button"
               variant="outline"
-              disabled={submitting}
               onClick={() => onOpenChange(false)}
             >
               Batal
             </Button>
             <Button
               type="submit"
-              disabled={submitting}
               variant={isApprove ? "default" : "destructive"}
             >
-              {submitting
-                ? "Menyimpan..."
-                : isApprove
-                ? "Setujui pengajuan"
-                : "Tolak pengajuan"}
+              {isApprove ? "Setujui pengajuan" : "Tolak pengajuan"}
             </Button>
           </DialogFooter>
         </form>

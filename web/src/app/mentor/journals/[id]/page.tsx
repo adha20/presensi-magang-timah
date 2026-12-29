@@ -15,7 +15,6 @@ export default function MentorJournalDetailPage() {
   const params = useParams<{ id: string }>();
   const { db, addJournalComment } = useAppStore();
   const [commentText, setCommentText] = useState("");
-  const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const log = db.dailyLogs.find((l) => l.id === params.id);
@@ -41,12 +40,10 @@ export default function MentorJournalDetailPage() {
     (r) => r.attendanceDayId === log.attendanceDayId && r.status === "pending"
   );
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    setSubmitting(true);
-    const res = await addJournalComment({ logId: log.id, content: commentText });
-    setSubmitting(false);
+    const res = addJournalComment({ logId: log.id, content: commentText });
     if (!res.ok) {
       setErrorMsg(res.message);
       return;
@@ -179,9 +176,9 @@ export default function MentorJournalDetailPage() {
                 {errorMsg}
               </p>
             )}
-            <Button type="submit" disabled={submitting} className="w-full h-[44px]">
+            <Button type="submit" className="w-full h-[44px]">
               <Send className="h-4 w-4" />
-              {submitting ? "Mengirim..." : "Kirim komentar"}
+              Kirim komentar
             </Button>
           </form>
 
