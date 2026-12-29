@@ -105,6 +105,7 @@ export interface DailyLog {
   date: string;
   title: string;
   progressSummary: string;
+  progressPercent?: number;
   obstacles?: string;
   nextPlan?: string;
   submittedAtWib: string; // e.g. "15.21"

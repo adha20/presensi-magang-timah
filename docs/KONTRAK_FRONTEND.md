@@ -32,6 +32,7 @@ Dokumen ini menjadi acuan tunggal tim **Mobile App (React Native / Expo)** dan *
    - `403`: Akun nonaktif (`ACCOUNT_INACTIVE`), peran tidak berwenang (`FORBIDDEN`), atau akun sudah membeku pada mode `frozen_view_only` dan mencoba mutasi (`ACCOUNT_FROZEN_VIEW_ONLY`).
    - `409`: Konflik data (mis. email ganda, benturan periode/penugasan lapangan, kasus ganda pada tanggal & jenis peristiwa sama, versi optimistic lock `version` tidak cocok, atau `Idempotency-Key` dipakai ulang dengan isi berbeda).
    - `422`: Validasi input/aturan bisnis gagal (mis. lokasi di luar radius Haversine, pulang sebelum mengisi jurnal, foto bukan JPEG sah / > 2 MB, koreksi melewati batas 3 hari kerja 23.59 WIB).
+   - `429`: Melebihi batas laju permintaan server (`RATE_LIMIT_EXCEEDED`, sertakan header `Retry-After`).
    - `500` / `503`: Kesalahan internal server / layanan basis data.
 5. **Format Respons Error Standar:**
    ```json
@@ -87,6 +88,7 @@ Dokumen ini menjadi acuan tunggal tim **Mobile App (React Native / Expo)** dan *
     "attendanceDayId": "opsional-uuid",
     "workDateWib": "2026-12-28",
     "progressSummary": "Menyelesaikan endpoint laporan dan pengujian smoke test.",
+    "progressPercent": 100,
     "obstacles": "Opsional kendala",
     "nextPlan": "Opsional rencana berikutnya"
   }
@@ -124,34 +126,52 @@ Dokumen ini menjadi acuan tunggal tim **Mobile App (React Native / Expo)** dan *
 
 | Metode & Rute | Peran | Kegunaan |
 | :--- | :--- | :--- |
-| `GET /api/v1/reviews` | `mentor`, `admin` | Mengambil antrean `reviewRequests` dan `leaveRequests` sesuai cakupan (`mentor` hanya peserta bimbingannya; `admin` memantau status di unitnya). Mendukung query `status` & `internId`. |
+| `GET /api/v1/reviews` | `mentor`, `admin` | Mengambil antrean `reviewRequests` dan `leaveRequests` sesuai cakupan (`mentor` hanya peserta bimbingannya; `admin` lintas semua unit). Mendukung query `status` & `internId`. |
 | `POST /api/v1/reviews/{id}/decision` | `mentor` | Putus kasus GPS/koreksi. Body: `{ decision: "approved" \| "rejected", version: number, reason: string }`. Mengembalikan `409 VERSION_CONFLICT` jika `version` sudah berubah. |
 | `POST /api/v1/leaves/{id}/decision` | `mentor` | Putus pengajuan izin/sakit. Body: `{ decision: "approved" \| "rejected", version: number, reason: string }`. Menyetujui tidak menciptakan jam masuk fiktif (`FR-27`). |
 | `POST /api/v1/logs/{id}/comments` | `mentor` | Menambahkan komentar bertanggal Mentor tanpa mengubah isi jurnal. Body: `{ commentText: string }`. |
 | `GET /api/v1/evidence/{id}/signed-url` | `intern` (pemilik), `mentor` (pembimbing aktif) | Menerbitkan `signedUrl` sementara (default `60` detik) dari Private Storage + menulis entri `audit_logs` (`evidence_accessed`). Admin default **ditolak** (`403`). |
-| `GET /api/v1/reports/attendance` | `mentor`, `admin` | Mengembalikan JSON ringkasan atau berkas Excel `.xlsx` (`?format=xlsx`). Query: `format`, `dateFrom`, `dateTo`, `status`, `internId`, `mentorId`, `locationId`. Menulis entri `audit_logs` saat ekspor. |
+| `GET /api/v1/reports/attendance` | `mentor`, `admin` | Mengembalikan JSON ringkasan, berkas Excel `.xlsx` (`?format=xlsx`), atau berkas PDF `.pdf` (`?format=pdf`). Query: `format`, `dateFrom`, `dateTo`, `unitId`, `status`, `internId`, `mentorId`, `locationId`. |
+| `GET /api/v1/reports/map` | `mentor`, `admin` | Mengembalikan titik lokasi acuan presensi serta jarak & akurasi Haversine untuk tinjauan peta (`L-04`, dukung filter `unitId`). |
+| `GET /api/v1/tasks` | `intern`, `mentor`, `admin` | Daftar tugas terstruktur sesuai cakupan peran (`L-01`). |
+| `POST /api/v1/tasks` | `mentor` | Membuat tugas baru `{ internshipId, title, description?, priority?, dueDate? }` (`L-01`). |
+| `PATCH /api/v1/tasks/{id}` | `intern`, `mentor` | Peserta memperbarui status (`todo` \| `in_progress` \| `submitted`) & menautkan `linkedDailyLogId`; Mentor memperbarui rincian tugas. |
+| `POST /api/v1/tasks/{id}/decision` | `mentor` | Mengesahkan tugas selesai (`completed`) atau mengembalikan untuk revisi (`revision`) dengan optimistic lock `version` + `feedback`. |
+| `GET /api/v1/notifications` | Semua peran aktif | Mengambil daftar notifikasi aman milik pengguna aktif (`L-03`). |
+| `PATCH /api/v1/notifications/{id}/read` | Semua peran aktif | Menandai 1 notifikasi sebagai sudah dibaca. |
+| `POST /api/v1/notifications/read-all` | Semua peran aktif | Menandai seluruh notifikasi pengguna aktif sebagai sudah dibaca. |
+| `POST /api/v1/admin/notifications/dispatch-reminders` | `mentor`, `admin` | Mengirim pengingat pulang/jurnal aman (tanpa foto/alasan pribadi) kepada peserta berstatus `sudah_masuk`. |
+| `GET /api/v1/evaluations` | `intern`, `mentor`, `admin` | Daftar evaluasi akhir (`intern` hanya melihat evaluasi berstatus `published`, `L-05`). |
+| `POST /api/v1/evaluations` | `mentor` | Menyimpan/memperbarui draf evaluasi akhir (skor 0–100 + `summaryNotes`). |
+| `POST /api/v1/evaluations/{id}/publish` | `mentor` | Menerbitkan evaluasi akhir kepada peserta + mengirim notifikasi aman. |
+| `POST /api/v1/face/verify` | Semua peran aktif | Endpoint uji pencocokan wajah 1:1 + liveness (`P2`) via FastAPI / Face++ dengan fallback aman. |
 
 ### B. Administrasi Data Master & Audit (Admin)
 
 | Metode & Rute | Peran | Kegunaan |
 | :--- | :--- | :--- |
 | `GET /api/v1/admin/units` | `admin`, `mentor` | Daftar unit organisasi beserta kebijakan `count_approved_leave_in_denominator`. |
-| `GET /api/v1/admin/users` | `admin` | Daftar profil pengguna pada unit Admin (filter `?role=intern\|mentor\|admin`). |
+| `GET /api/v1/admin/users` | `admin` | Daftar profil pengguna lintas semua unit (mendukung query `?role=` dan `?unitId=`). |
 | `POST /api/v1/admin/users` | `admin` | Membuat akun Auth + profil. Body: `{ email, password, fullName, role, unitId, internCode? }`. Menolak email ganda (`409`). |
-| `PATCH /api/v1/admin/users/{id}` | `admin` | Ubah `fullName`, `isActive`, `unitId`, `internCode`. |
+| `PATCH /api/v1/admin/users/{id}` | `admin` | Ubah `fullName`, `email`, `password`, `isActive`, `unitId`, `internCode`. |
+| `DELETE /api/v1/admin/users/{id}` | `admin` | Hapus akun Auth + profil (menolak hapus diri sendiri `409` & mentor yang masih membimbing peserta `409`). |
 | `GET /api/v1/admin/internships` | `admin`, `mentor` | Daftar penempatan magang lengkap dengan `intern`, `mentor`, `unit`, `base_location`. |
 | `POST /api/v1/admin/internships` | `admin` | Membuat penempatan magang baru `{ internId, mentorId, unitId?, baseLocationId, startDate, endDate }`. Trigger DB menolak periode bertumpang tindih (`409`). |
 | `PATCH /api/v1/admin/internships/{id}` | `admin` | Perbarui periode, mentor (`transferMentor` memindahkan kasus terbuka + mencatat audit), unit, atau lokasi dasar. |
-| `GET /api/v1/admin/locations` | semua peran aktif | Daftar lokasi kantor & lapangan per unit. |
+| `GET /api/v1/admin/locations` | semua peran aktif | Daftar lokasi kantor & lapangan terdaftar. |
 | `POST /api/v1/admin/locations` | `admin` | Tambah lokasi `{ unitId?, name, latitude, longitude, radiusMeters, maxGpsAccuracyMeters?, isActive? }`. |
 | `PATCH /api/v1/admin/locations/{id}` | `admin` | Ubah nama, koordinat, radius, atau status aktif lokasi + naikkan `version`. |
-| `GET /api/v1/admin/schedules` | semua peran aktif | Mengambil konfigurasi 7 hari kerja mingguan (`day_of_week` 1..7) unit. |
-| `PATCH /api/v1/admin/schedules` | `admin` | Memperbarui daftar jadwal `{ unitId?, schedules: [{ dayOfWeek, isWorkingDay, checkInTime, checkOutTime, lateToleranceMinutes }] }`. |
+| `DELETE /api/v1/admin/locations/{id}` | `admin` | Hapus lokasi yang belum digunakan penempatan (`409 LOCATION_IN_USE` bila masih terpakai). |
+| `GET /api/v1/admin/schedules` | `admin`, `mentor` | Mengambil konfigurasi 7 hari kerja mingguan (`day_of_week` 1..7) lintas unit untuk Admin / unit Mentor. |
+| `PATCH /api/v1/admin/schedules` | `admin` | Memperbarui jadwal `{ unitId?, applyToAllUnits?, items: [{ dayOfWeek, isWorkingDay, checkInTime, checkOutTime, lateToleranceMinutes }] }`. |
 | `GET /api/v1/admin/holidays` | semua peran aktif | Daftar hari libur khusus unit. |
-| `POST /api/v1/admin/holidays` | `admin` | Tambah hari libur `{ unitId?, holidayDate, description }`. |
-| `DELETE /api/v1/admin/holidays?id={uuid}` | `admin` | Hapus hari libur berdasarkan query `id`. |
+| `POST /api/v1/admin/holidays` | `admin` | Tambah hari libur `{ unitId?, applyToAllUnits?, holidayDate, description }`. |
+| `DELETE /api/v1/admin/holidays?id={uuid}` | `admin` | Hapus hari libur berdasarkan query `id` (tambahkan `&scope=all` untuk hapus tanggal libur di semua unit). |
 | `GET /api/v1/admin/assignments` | `admin`, `mentor` | Daftar penugasan lokasi lapangan sementara. |
 | `POST /api/v1/admin/assignments` | `admin` | Tambah penugasan lokasi lapangan `{ internshipId, locationId, startDate, endDate }`. Trigger DB menolak tanggal di luar periode / benturan jadwal (`409`/`422`). |
+| `DELETE /api/v1/admin/assignments/{id}` | `admin` | Hapus penugasan lokasi lapangan sementara beserta catatan audit. |
+| `GET / POST / DELETE /api/v1/admin/face-enrollment` | `admin` | Kelola pendaftaran wajah awal P2 (mewajibkan `consentRecorded: true`, mendukung unggah JPEG atau mode simulasi aman) & cabut status. |
+| `GET / POST /api/v1/admin/retention/purge` | `admin` | Tinjau (`GET`) atau jalankan penghapusan (`POST`) bukti kedaluwarsa dari Private Storage (`S-06`). |
 | `GET /api/v1/admin/audit-logs` | `admin` | Membaca 100 entri terbaru tabel `audit_logs` beserta identitas pelaku. |
 
 ---

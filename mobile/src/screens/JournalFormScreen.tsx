@@ -26,6 +26,7 @@ export function JournalFormScreen() {
   const { refreshToday } = useAuth();
 
   const [progressSummary, setProgressSummary] = useState("");
+  const [progressPercent, setProgressPercent] = useState("100");
   const [obstacles, setObstacles] = useState("");
   const [nextPlan, setNextPlan] = useState("");
   const [idempotencyKey] = useState(() => Crypto.randomUUID());
@@ -39,6 +40,11 @@ export function JournalFormScreen() {
       setErrorMsg("Ringkasan hasil pekerjaan wajib diisi.");
       return;
     }
+    const parsedProgress = Number(progressPercent);
+    if (!Number.isInteger(parsedProgress) || parsedProgress < 0 || parsedProgress > 100) {
+      setErrorMsg("Persentase progres harus bilangan bulat antara 0 sampai 100.");
+      return;
+    }
     setSaving(true);
     try {
       await mobileApiFetch("/api/v1/logs", {
@@ -48,6 +54,7 @@ export function JournalFormScreen() {
           attendanceDayId: route.params.attendanceDayId,
           workDateWib: route.params.workDateWib,
           progressSummary: progressSummary.trim(),
+          progressPercent: parsedProgress,
           obstacles: obstacles.trim() || null,
           nextPlan: nextPlan.trim() || null
         }
@@ -108,6 +115,33 @@ export function JournalFormScreen() {
             value={progressSummary}
             onChangeText={setProgressSummary}
           />
+
+          <Text style={styles.label}>Progres pekerjaan (0–100%) *</Text>
+          <View style={styles.progressRow}>
+            {[0, 25, 50, 75, 100].map((val) => {
+              const active = Number(progressPercent) === val;
+              return (
+                <TouchableOpacity
+                  key={val}
+                  onPress={() => setProgressPercent(String(val))}
+                  style={[styles.progressChip, active && styles.progressChipActive]}
+                >
+                  <Text style={[styles.progressChipText, active && styles.progressChipTextActive]}>
+                    {val}%
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+            <TextInput
+              style={styles.progressInput}
+              keyboardType="number-pad"
+              maxLength={3}
+              value={progressPercent}
+              onChangeText={setProgressPercent}
+              placeholder="100"
+              placeholderTextColor="#94A3B8"
+            />
+          </View>
 
           <Text style={styles.label}>Kendala (opsional)</Text>
           <TextInput
@@ -202,5 +236,45 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     backgroundColor: COLORS.surface,
     marginBottom: 16
+  },
+  progressRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 16
+  },
+  progressChip: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    backgroundColor: COLORS.surface
+  },
+  progressChipActive: {
+    borderColor: COLORS.navy,
+    backgroundColor: COLORS.navy
+  },
+  progressChipText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.textPrimary
+  },
+  progressChipTextActive: {
+    color: COLORS.white
+  },
+  progressInput: {
+    width: 64,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    fontSize: 14,
+    fontWeight: "700",
+    color: COLORS.navy,
+    backgroundColor: COLORS.surface,
+    textAlign: "center"
   }
 });

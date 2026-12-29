@@ -13,9 +13,13 @@ import {
   generateAttendanceXlsxBuffer,
   type AttendanceExportRow
 } from "@/lib/domain/xlsx-export";
+import { generateAttendancePdfBuffer } from "@/lib/domain/pdf-export";
 
 export async function GET(request: NextRequest) {
-  const auth = await requireActor(request, { allowedRoles: ["mentor", "admin"] });
+  const auth = await requireActor(request, {
+    allowedRoles: ["mentor", "admin"],
+    rateLimit: { scope: "reports:attendance", maxRequests: 40 }
+  });
   if ("response" in auth) {
     return auth.response;
   }
@@ -27,6 +31,7 @@ export async function GET(request: NextRequest) {
   const dateFrom = url.searchParams.get("dateFrom");
   const dateTo = url.searchParams.get("dateTo");
   const statusFilter = url.searchParams.get("status");
+  const unitIdFilter = url.searchParams.get("unitId");
   const internIdFilter = url.searchParams.get("internId");
   const mentorIdFilter = url.searchParams.get("mentorId");
   const locationIdFilter = url.searchParams.get("locationId");
@@ -39,6 +44,8 @@ export async function GET(request: NextRequest) {
 
   if (actor.role === "mentor") {
     placementQuery = placementQuery.eq("mentor_id", actor.id);
+  } else if (unitIdFilter && unitIdFilter !== "all") {
+    placementQuery = placementQuery.eq("unit_id", unitIdFilter);
   }
 
   if (internIdFilter) {
@@ -55,37 +62,50 @@ export async function GET(request: NextRequest) {
 
   const placementIds = (placements ?? []).map((p: { id: string }) => p.id);
   if (placementIds.length === 0) {
-    if (format === "xlsx") {
+    if (format === "xlsx" || format === "pdf") {
       return apiError(422, "EMPTY_EXPORT", "Tidak ada data sesuai filter untuk diekspor.");
     }
     return apiSuccess({ summary: computeAttendanceSummary([]), rows: [] });
   }
 
-  let dayQuery = db
-    .from("attendance_days")
-    .select("*, daily_logs(id)")
-    .in("internship_id", placementIds)
-    .order("work_date_wib", { ascending: true });
+  const runDayQuery = (withProgressPercent: boolean) => {
+    let q = db
+      .from("attendance_days")
+      .select(withProgressPercent ? "*, daily_logs(id, progress_percent)" : "*, daily_logs(id)")
+      .in("internship_id", placementIds)
+      .order("work_date_wib", { ascending: true });
 
-  if (dateFrom) {
-    dayQuery = dayQuery.gte("work_date_wib", dateFrom);
-  }
-  if (dateTo) {
-    dayQuery = dayQuery.lte("work_date_wib", dateTo);
-  }
-  if (statusFilter) {
-    dayQuery = dayQuery.eq("daily_status", statusFilter);
-  }
-  if (locationIdFilter) {
-    dayQuery = dayQuery.eq("location_snapshot_id", locationIdFilter);
-  }
+    if (dateFrom) q = q.gte("work_date_wib", dateFrom);
+    if (dateTo) q = q.lte("work_date_wib", dateTo);
+    if (statusFilter) q = q.eq("daily_status", statusFilter);
+    if (locationIdFilter) q = q.eq("location_snapshot_id", locationIdFilter);
+    return q;
+  };
 
-  const { data: dayRows, error: dErr } = await dayQuery;
+  let { data: dayRows, error: dErr } = await runDayQuery(true);
+  if (dErr?.code === "42703") {
+    const fallback = await runDayQuery(false);
+    dayRows = fallback.data;
+    dErr = fallback.error;
+  }
   if (dErr) {
     return apiError(500, "REPORT_DAYS_FAILED", dErr.message);
   }
 
-  const rowsList = dayRows ?? [];
+  const rowsList = (dayRows ?? []) as Array<
+    Record<string, unknown> & {
+      id: string;
+      internship_id: string;
+      work_date_wib: string;
+      daily_status: string;
+      late_minutes: number | null;
+      is_corrected: boolean | null;
+      location_snapshot_name: string | null;
+      effective_in_event_id: string | null;
+      effective_out_event_id: string | null;
+      daily_logs: { id: string; progress_percent?: number | null } | null;
+    }
+  >;
   const eventsByDay = await fetchEventsGroupedByDay(rowsList.map((r) => r.id));
   const todayWib = toWibDateString(new Date());
   const firstUnit = (placements?.[0] as unknown as { unit?: { count_approved_leave_in_denominator?: boolean } })?.unit;
@@ -141,6 +161,12 @@ export async function GET(request: NextRequest) {
       lateMinutes: r.late_minutes ?? 0,
       isCorrected: Boolean(r.is_corrected),
       hasDailyLog: Boolean(r.daily_logs),
+      progressPercent:
+        r.daily_logs && typeof r.daily_logs.progress_percent === "number"
+          ? r.daily_logs.progress_percent
+          : r.daily_logs
+          ? 100
+          : null,
       leaveStatusLabel: leaveLabel
     };
   });
@@ -168,6 +194,40 @@ export async function GET(request: NextRequest) {
         "Content-Type":
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": `attachment; filename="rekap-presensi-${todayWib}.xlsx"`,
+        "Cache-Control": "no-store"
+      }
+    });
+  }
+
+  if (format === "pdf") {
+    if (exportRows.length === 0) {
+      return apiError(422, "EMPTY_EXPORT", "Tidak ada baris data sesuai filter untuk diunduh.");
+    }
+
+    const pdfBuffer = await generateAttendancePdfBuffer({
+      rows: exportRows,
+      summary,
+      generatedAtWib: `${todayWib} ${toWibTimeString(new Date())} WIB`,
+      dateFrom,
+      dateTo
+    });
+
+    await writeAuditLog({
+      actorId: actor.id,
+      action: "attendance_report_exported_pdf",
+      targetType: "report_pdf",
+      targetId: `${dateFrom ?? "all"}_${dateTo ?? "all"}`,
+      metadataSafe: {
+        rowCount: exportRows.length,
+        role: actor.role
+      }
+    });
+
+    return new NextResponse(new Uint8Array(pdfBuffer), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="rekap-presensi-${todayWib}.pdf"`,
         "Cache-Control": "no-store"
       }
     });

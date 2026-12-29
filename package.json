@@ -7,6 +7,7 @@
     "dev": "node scripts/dev-all.mjs",
     "dev:web": "npm --prefix web run dev",
     "dev:mobile": "npm --prefix mobile run start",
+    "dev:face": "python -m uvicorn app.main:app --app-dir face-service --host 0.0.0.0 --port 8000 --reload",
     "install:all": "npm --prefix web install && npm --prefix mobile install",
     "build": "npm --prefix web run build",
     "typecheck": "npm --prefix web run typecheck && npm --prefix mobile run typecheck",

@@ -5,6 +5,7 @@ import { apiError, apiSuccess } from "@/lib/server/http";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { recalculateAttendanceDay } from "@/lib/server/attendance-service";
 import { writeAuditLog } from "@/lib/server/audit";
+import { createSafeNotification } from "@/lib/server/notifications";
 
 const DecisionSchema = z.object({
   decision: z.enum(["approved", "rejected"]),
@@ -193,6 +194,18 @@ export async function POST(
       requestType: reqRow.request_type,
       dailyStatusAfter: recalc.dailyStatus
     }
+  });
+
+  await createSafeNotification({
+    userId: placementInfo.intern_id,
+    role: "intern",
+    category: "review_decided",
+    title:
+      input.decision === "approved"
+        ? "Koreksi / tinjauan presensi disetujui"
+        : "Koreksi / tinjauan presensi ditolak",
+    bodySafe: `Pengajuan ${reqRow.request_type === "in" ? "masuk" : "pulang"} tanggal ${dayRow.work_date_wib} telah diputus oleh Mentor.`,
+    dedupKey: `review_decided:${reviewId}:${updatedReq.version}`
   });
 
   return apiSuccess({

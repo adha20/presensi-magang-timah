@@ -15,6 +15,14 @@ export function getEvidenceBucketName(): string {
   return (process.env.SUPABASE_EVIDENCE_BUCKET || "attendance-evidence").trim();
 }
 
+export function getEvidenceRetentionDays(): number {
+  const parsed = Number(process.env.EVIDENCE_RETENTION_DAYS || "90");
+  if (!Number.isFinite(parsed) || parsed < 1 || parsed > 3650) {
+    return 90;
+  }
+  return Math.floor(parsed);
+}
+
 export function getSignedUrlTtlSeconds(): number {
   const parsed = Number(process.env.EVIDENCE_SIGNED_URL_TTL_SECONDS || "60");
   if (!Number.isFinite(parsed) || parsed < 15 || parsed > 600) {

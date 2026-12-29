@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { CheckCircle2, Download, FileSpreadsheet, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Download, FileSpreadsheet, FileText, ShieldCheck } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -10,9 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import type { AttendanceRowDTO } from "@/types/domain";
+import type { AttendanceFilter, AttendanceRowDTO } from "@/types/domain";
 import { formatTanggalPanjang } from "@/lib/utils";
-import { generateAttendanceXlsx } from "@/services/export.service";
 import { useAppStore } from "@/components/providers/app-store-provider";
 
 interface ExportExcelModalProps {
@@ -22,6 +21,7 @@ interface ExportExcelModalProps {
   scopeLabel: string;
   rows: AttendanceRowDTO[];
   filenamePrefix: string;
+  filter?: Partial<AttendanceFilter>;
 }
 
 export function ExportExcelModal({
@@ -31,21 +31,43 @@ export function ExportExcelModal({
   scopeLabel,
   rows,
   filenamePrefix,
+  filter,
 }: ExportExcelModalProps) {
-  const { recordAuditExport } = useAppStore();
+  const { downloadAttendanceXlsx, downloadAttendancePdf } = useAppStore();
   const [doneFile, setDoneFile] = useState<string | null>(null);
+  const [submittingFormat, setSubmittingFormat] = useState<"xlsx" | "pdf" | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleClose = (nextOpen: boolean) => {
     if (!nextOpen) {
-      setTimeout(() => setDoneFile(null), 150);
+      setTimeout(() => {
+        setDoneFile(null);
+        setErrorMsg(null);
+      }, 150);
     }
     onOpenChange(nextOpen);
   };
 
-  const handleExport = () => {
-    const result = generateAttendanceXlsx(rows, `${filenamePrefix}-${date}`);
-    recordAuditExport(`Rekap ${formatTanggalPanjang(date)}`, result.rowCount);
-    setDoneFile(result.filename);
+  const handleExport = async (format: "xlsx" | "pdf") => {
+    setSubmittingFormat(format);
+    setErrorMsg(null);
+    const exporter = format === "pdf" ? downloadAttendancePdf : downloadAttendanceXlsx;
+    const targetName = `${filenamePrefix}-${date}.${format}`;
+    const res = await exporter({
+      dateFrom: date,
+      dateTo: date,
+      unitId: filter?.unitId,
+      mentorId: filter?.mentorId,
+      locationId: filter?.locationId,
+      status: filter?.status,
+      filename: targetName,
+    });
+    setSubmittingFormat(null);
+    if (!res.ok) {
+      setErrorMsg(res.message);
+      return;
+    }
+    setDoneFile(res.data?.filename ?? targetName);
   };
 
   return (
@@ -72,7 +94,7 @@ export function ExportExcelModal({
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2.5">
                 <FileSpreadsheet className="h-5 w-5 text-status-success" />
-                Unduh rekap Excel
+                Unduh rekap presensi
               </DialogTitle>
             </DialogHeader>
 
@@ -96,7 +118,7 @@ export function ExportExcelModal({
                 </div>
                 <div>
                   <p className="text-text-muted">Format berkas</p>
-                  <p className="mt-0.5 font-semibold text-brand-navy">Excel (.xlsx)</p>
+                  <p className="mt-0.5 font-semibold text-brand-navy">Excel (.xlsx) / PDF (.pdf)</p>
                 </div>
               </div>
 
@@ -106,23 +128,37 @@ export function ExportExcelModal({
                   <div className="text-[12px] leading-[18px] text-text-secondary">
                     <p className="font-semibold text-brand-navy">Data yang disertakan</p>
                     <p className="mt-0.5">
-                      Jam efektif (WIB), status harian, menit terlambat, penanda koreksi, dan kelengkapan jurnal. Foto bukti, koordinat mentah, URL privat, alasan pribadi izin/sakit, serta isi penuh jurnal tidak dimasukkan ke berkas ekspor.
+                      Jam efektif (WIB), status harian, menit terlambat, penanda koreksi, kelengkapan jurnal, dan progres. Foto bukti, koordinat mentah, URL privat, alasan pribadi izin/sakit, serta isi penuh jurnal tidak dimasukkan ke berkas ekspor.
                     </p>
                   </div>
                 </div>
               </div>
             </div>
 
+            {errorMsg && (
+              <p className="mx-6 mb-2 rounded-[8px] bg-status-danger-bg px-3.5 py-2.5 text-[13px] font-medium text-[#c93b2f]">
+                {errorMsg}
+              </p>
+            )}
+
             <DialogFooter>
-              <Button variant="outline" onClick={() => handleClose(false)}>
+              <Button variant="outline" onClick={() => handleClose(false)} disabled={submittingFormat !== null}>
                 Batal
               </Button>
               <Button
-                disabled={rows.length === 0}
-                onClick={handleExport}
+                variant="outline"
+                disabled={rows.length === 0 || submittingFormat !== null}
+                onClick={() => handleExport("pdf")}
+              >
+                <FileText className="h-4 w-4" />
+                {submittingFormat === "pdf" ? "Menyiapkan PDF..." : "Unduh PDF"}
+              </Button>
+              <Button
+                disabled={rows.length === 0 || submittingFormat !== null}
+                onClick={() => handleExport("xlsx")}
               >
                 <Download className="h-4 w-4" />
-                Unduh Excel
+                {submittingFormat === "xlsx" ? "Mengunduh..." : "Unduh Excel"}
               </Button>
             </DialogFooter>
           </>
@@ -131,4 +167,3 @@ export function ExportExcelModal({
     </Dialog>
   );
 }
-

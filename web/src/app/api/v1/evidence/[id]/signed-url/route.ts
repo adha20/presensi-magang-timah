@@ -16,7 +16,10 @@ export async function GET(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireActor(request, { allowedRoles: ["intern", "mentor"] });
+  const auth = await requireActor(request, {
+    allowedRoles: ["intern", "mentor"],
+    rateLimit: { scope: "evidence:signed_url", maxRequests: 60 }
+  });
   if ("response" in auth) {
     return auth.response;
   }

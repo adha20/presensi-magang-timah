@@ -19,6 +19,11 @@ import {
   storeEvidenceFile
 } from "./attendance-service";
 import { writeAuditLog } from "./audit";
+import {
+  isFaceVerificationEnabled,
+  verifyFaceWithProvider,
+  type FaceVerificationProviderResult
+} from "./face-service";
 
 /**
  * Handler bersama untuk POST /api/v1/attendance/in dan POST /api/v1/attendance/out
@@ -28,7 +33,10 @@ export async function handleRegularAttendanceSubmission(
   request: NextRequest,
   eventType: "in" | "out"
 ) {
-  const auth = await requireActor(request, { allowedRoles: ["intern"] });
+  const auth = await requireActor(request, {
+    allowedRoles: ["intern"],
+    rateLimit: { scope: `attendance:${eventType}`, maxRequests: 25 }
+  });
   if ("response" in auth) {
     return auth.response;
   }
@@ -76,6 +84,7 @@ export async function handleRegularAttendanceSubmission(
   let sampledAtRaw = "";
   let isMockGps = false;
   let noteReason = "";
+  let useNonBiometricFallback = false;
 
   if (contentType.includes("application/json")) {
     let body: Record<string, unknown>;
@@ -95,6 +104,9 @@ export async function handleRegularAttendanceSubmission(
     sampledAtRaw = String(body.sampled_at ?? "");
     isMockGps = body.is_mock === true || String(body.is_mock ?? "false").toLowerCase() === "true";
     noteReason = String(body.reason ?? "").trim();
+    useNonBiometricFallback =
+      body.use_non_biometric === true ||
+      String(body.use_non_biometric ?? "false").toLowerCase() === "true";
   } else {
     let form: FormData;
     try {
@@ -110,6 +122,8 @@ export async function handleRegularAttendanceSubmission(
     sampledAtRaw = String(form.get("sampled_at") ?? "");
     isMockGps = String(form.get("is_mock") ?? "false").toLowerCase() === "true";
     noteReason = String(form.get("reason") ?? "").trim();
+    useNonBiometricFallback =
+      String(form.get("use_non_biometric") ?? "false").toLowerCase() === "true";
 
     if (!(photoFile instanceof File)) {
       return apiError(422, "PHOTO_REQUIRED", "Foto kamera langsung wajib dilampirkan.");
@@ -242,6 +256,45 @@ export async function handleRegularAttendanceSubmission(
     return apiError(gpsResult.httpStatus, gpsResult.reasonCode, gpsResult.message);
   }
 
+  // Tahap Lanjutan P2: Verifikasi wajah & liveness opsional bila FACE_VERIFICATION_ENABLED=true
+  let finalOutcome = gpsResult.outcome;
+  let finalReasonCode = gpsResult.reasonCode;
+  let finalMessage = gpsResult.message;
+  let faceVerifResult: FaceVerificationProviderResult | null = null;
+
+  if (isFaceVerificationEnabled() && gpsResult.outcome === "approved") {
+    if (useNonBiometricFallback) {
+      finalOutcome = "pending_review";
+      finalReasonCode = "NON_BIOMETRIC_FALLBACK_REVIEW";
+      finalMessage = "Peserta memilih jalur non-biometrik; diteruskan untuk tinjauan Mentor.";
+    } else {
+      const { data: enrollment } = await db
+        .from("face_enrollments")
+        .select("face_token, status")
+        .eq("intern_id", actor.id)
+        .eq("status", "active")
+        .maybeSingle();
+
+      if (enrollment?.face_token) {
+        faceVerifResult = await verifyFaceWithProvider({
+          photoBuffer: cleanJpeg.buffer,
+          enrolledFaceToken: enrollment.face_token
+        });
+        if (
+          faceVerifResult.decision === "pending_review" ||
+          faceVerifResult.decision === "service_unavailable"
+        ) {
+          finalOutcome = "pending_review";
+          finalReasonCode =
+            faceVerifResult.decision === "service_unavailable"
+              ? "FACE_SERVICE_UNAVAILABLE_REVIEW"
+              : "FACE_VERIFICATION_REVIEW";
+          finalMessage = faceVerifResult.reason;
+        }
+      }
+    }
+  }
+
   const stored = await storeEvidenceFile({
     ownerId: actor.id,
     kind: eventType === "in" ? "attendance_in" : "attendance_out",
@@ -265,8 +318,8 @@ export async function handleRegularAttendanceSubmission(
         accuracy_m: accuracy,
         distance_m: gpsResult.distanceMeters,
         is_mock_gps: isMockGps,
-        validation_status: gpsResult.outcome,
-        validation_reason: gpsResult.message,
+        validation_status: finalOutcome,
+        validation_reason: finalMessage,
         evidence_id: stored.evidenceId
       })
       .select("id")
@@ -276,7 +329,24 @@ export async function handleRegularAttendanceSubmission(
       throw new Error(evErr?.message ?? "Gagal menyimpan peristiwa presensi.");
     }
 
-    if (gpsResult.outcome === "pending_review") {
+    if (faceVerifResult) {
+      await db
+        .from("face_verification_logs")
+        .insert({
+          attendance_event_id: evInserted.id,
+          intern_id: actor.id,
+          provider: faceVerifResult.provider,
+          match_confidence: faceVerifResult.matchConfidence,
+          liveness_score: faceVerifResult.livenessScore,
+          is_live: faceVerifResult.isLive,
+          threshold_used: faceVerifResult.thresholdUsed,
+          decision: faceVerifResult.decision,
+          reason: faceVerifResult.reason
+        })
+        .then(() => {});
+    }
+
+    if (finalOutcome === "pending_review") {
       await db.from("review_requests").insert({
         attendance_day_id: dayRow.id,
         internship_id: ctx.id,
@@ -284,8 +354,12 @@ export async function handleRegularAttendanceSubmission(
         request_type: eventType,
         original_time_utc: nowUtc.toISOString(),
         proposed_time_utc: nowUtc.toISOString(),
-        reason_category: isMockGps ? "mock_gps" : "borderline_gps",
-        reason_note: noteReason || gpsResult.message,
+        reason_category: isMockGps
+          ? "mock_gps"
+          : finalReasonCode.startsWith("FACE_") || finalReasonCode.startsWith("NON_BIOMETRIC")
+          ? "face_verification"
+          : "borderline_gps",
+        reason_note: noteReason || finalMessage,
         status: "pending"
       });
     }
@@ -298,8 +372,8 @@ export async function handleRegularAttendanceSubmission(
       targetId: evInserted.id,
       metadataSafe: {
         workDateWib: todayWib,
-        validationStatus: gpsResult.outcome,
-        reasonCode: gpsResult.reasonCode,
+        validationStatus: finalOutcome,
+        reasonCode: finalReasonCode,
         dailyStatus: recalc.dailyStatus
       }
     });
@@ -308,14 +382,21 @@ export async function handleRegularAttendanceSubmission(
       attendanceDayId: dayRow.id,
       eventId: evInserted.id,
       eventType,
-      validationStatus: gpsResult.outcome,
-      reasonCode: gpsResult.reasonCode,
-      message: gpsResult.message,
+      validationStatus: finalOutcome,
+      reasonCode: finalReasonCode,
+      message: finalMessage,
       serverTimeUtc: nowUtc.toISOString(),
       timeWib: toWibTimeString(nowUtc),
       distanceMeters: gpsResult.distanceMeters,
       dailyStatus: recalc.dailyStatus,
-      lateMinutes: recalc.lateMinutes
+      lateMinutes: recalc.lateMinutes,
+      faceVerification: faceVerifResult
+        ? {
+            provider: faceVerifResult.provider,
+            decision: faceVerifResult.decision,
+            matchConfidence: faceVerifResult.matchConfidence
+          }
+        : null
     };
 
     const statusCode = 201;

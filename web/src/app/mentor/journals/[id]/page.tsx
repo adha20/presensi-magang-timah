@@ -99,9 +99,14 @@ export default function MentorJournalDetailPage() {
 
           <div className="space-y-5 text-[14px] leading-[22px]">
             <div>
-              <h2 className="font-bold text-brand-navy mb-1.5">
-                Hasil pekerjaan
-              </h2>
+              <div className="flex items-center justify-between gap-3 mb-1.5">
+                <h2 className="font-bold text-brand-navy">Hasil pekerjaan</h2>
+                {typeof log.progressPercent === "number" && (
+                  <span className="inline-flex items-center rounded-full bg-highlight px-2.5 py-0.5 text-[12px] font-semibold text-brand-navy tabular-nums">
+                    Progres {log.progressPercent}%
+                  </span>
+                )}
+              </div>
               <p className="text-text-secondary">{log.progressSummary}</p>
             </div>
             <div>

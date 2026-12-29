@@ -125,6 +125,7 @@ export interface AttendanceDayItem {
   daily_logs: {
     id: string;
     progress_summary: string;
+    progress_percent?: number | null;
     obstacles: string | null;
     next_plan: string | null;
     log_comments?: LogCommentRow[];

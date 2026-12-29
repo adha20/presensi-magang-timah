@@ -313,6 +313,7 @@ function AdminReportsInner() {
         scopeLabel={`Filter aktif · ${formatTanggalPendek(filter.date)}`}
         rows={rows}
         filenamePrefix="rekap-presensi-admin"
+        filter={filter}
       />
     </div>
   );

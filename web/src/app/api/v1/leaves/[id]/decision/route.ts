@@ -5,6 +5,7 @@ import { apiError, apiSuccess } from "@/lib/server/http";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { ensureAttendanceDay, recalculateAttendanceDay } from "@/lib/server/attendance-service";
 import { writeAuditLog } from "@/lib/server/audit";
+import { createSafeNotification } from "@/lib/server/notifications";
 import { addCalendarDays } from "@/lib/domain/time-wib";
 
 const LeaveDecisionSchema = z.object({
@@ -106,6 +107,19 @@ export async function POST(
       startDate: leaveRow.start_date,
       endDate: leaveRow.end_date
     }
+  });
+
+  // L-03: Tanpa memuat alasan pribadi izin/sakit pada pesan notifikasi
+  await createSafeNotification({
+    userId: placementInfo.intern_id,
+    role: "intern",
+    category: "leave_decided",
+    title:
+      input.decision === "approved"
+        ? `Pengajuan ${leaveRow.leave_type} disetujui`
+        : `Pengajuan ${leaveRow.leave_type} ditolak`,
+    bodySafe: `Status pengajuan untuk ${leaveRow.start_date} s.d. ${leaveRow.end_date} sudah diperbarui Mentor.`,
+    dedupKey: `leave_decided:${leaveId}:${updatedLeave.version}`
   });
 
   return apiSuccess({

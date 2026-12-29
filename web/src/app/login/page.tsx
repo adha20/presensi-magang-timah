@@ -198,7 +198,7 @@ export default function LoginPage() {
                 onClick={() => fillDemo("admin")}
                 className="rounded-[7px] border border-border-control bg-white px-3 py-1.5 text-[12px] font-semibold text-brand-navy hover:bg-surface-subtle cursor-pointer"
               >
-                Admin HC · Dina Lestari
+                Admin · Dina Lestari
               </button>
               <button
                 type="button"
@@ -224,7 +224,7 @@ export default function LoginPage() {
           </DialogHeader>
           <div className="px-6 py-6">
             <p className="text-[14px] leading-[22px] text-text-secondary">
-              Hubungi admin Human Capital di unitmu untuk meminta pengaturan ulang kata sandi akun portal. Pendaftaran publik dan pemulihan mandiri ditutup demi keamanan data magang.
+              Hubungi administrator magang di unitmu untuk meminta pengaturan ulang kata sandi akun portal. Pendaftaran publik dan pemulihan mandiri ditutup demi keamanan data magang.
             </p>
           </div>
           <DialogFooter>

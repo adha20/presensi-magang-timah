@@ -7,6 +7,7 @@ import { writeAuditLog } from "@/lib/server/audit";
 
 const HolidaySchema = z.object({
   unitId: z.string().uuid().optional(),
+  applyToAllUnits: z.boolean().optional(),
   holidayDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format holidayDate harus YYYY-MM-DD."),
   description: z.string().transform((s) => s.trim()).refine((s) => s.length > 0, {
     message: "Keterangan hari libur wajib diisi."
@@ -46,22 +47,32 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) {
     return apiError(422, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Data hari libur tidak valid.");
   }
-  const unitId = parsed.data.unitId ?? auth.actor.unitId;
-  if (!unitId) {
+  const db = getSupabaseAdmin();
+  let targetUnitIds: string[] = [];
+  if (parsed.data.applyToAllUnits) {
+    const { data: allUnits } = await db.from("units").select("id");
+    targetUnitIds = (allUnits ?? []).map((u) => u.id);
+  }
+  if (targetUnitIds.length === 0) {
+    const singleUnitId = parsed.data.unitId ?? auth.actor.unitId;
+    if (singleUnitId) targetUnitIds = [singleUnitId];
+  }
+  if (targetUnitIds.length === 0) {
     return apiError(422, "UNIT_REQUIRED", "unitId wajib ditentukan.");
   }
 
-  const db = getSupabaseAdmin();
-  const { data: created, error } = await db
-    .from("holidays")
-    .insert({
-      unit_id: unitId,
-      holiday_date: parsed.data.holidayDate,
-      description: parsed.data.description
-    })
-    .select("*")
-    .single();
+  const rowsToUpsert = targetUnitIds.map((uId) => ({
+    unit_id: uId,
+    holiday_date: parsed.data.holidayDate,
+    description: parsed.data.description
+  }));
 
+  const { data: createdList, error } = await db
+    .from("holidays")
+    .upsert(rowsToUpsert, { onConflict: "unit_id,holiday_date" })
+    .select("*");
+
+  const created = createdList?.[0];
   if (error || !created) {
     const status = error?.code === "23505" ? 409 : 422;
     return apiError(status, "HOLIDAY_CREATE_FAILED", error?.message ?? "Gagal menambahkan hari libur.");
@@ -72,7 +83,7 @@ export async function POST(request: NextRequest) {
     action: "admin_holiday_added",
     targetType: "holiday",
     targetId: created.id,
-    metadataSafe: { holidayDate: created.holiday_date }
+    metadataSafe: { holidayDate: created.holiday_date, unitCount: targetUnitIds.length }
   });
 
   return apiSuccess({ holiday: created }, 201);
@@ -83,14 +94,35 @@ export async function DELETE(request: NextRequest) {
   if ("response" in auth) {
     return auth.response;
   }
-  const id = new URL(request.url).searchParams.get("id");
+  const url = new URL(request.url);
+  const id = url.searchParams.get("id");
+  const scope = url.searchParams.get("scope");
   if (!id) {
     return apiError(422, "HOLIDAY_ID_REQUIRED", "Parameter query id wajib disertakan.");
   }
   const db = getSupabaseAdmin();
-  const { error } = await db.from("holidays").delete().eq("id", id);
-  if (error) {
-    return apiError(422, "HOLIDAY_DELETE_FAILED", error.message);
+  if (scope === "all") {
+    const { data: existing } = await db
+      .from("holidays")
+      .select("holiday_date")
+      .eq("id", id)
+      .maybeSingle();
+    if (existing?.holiday_date) {
+      const { error } = await db.from("holidays").delete().eq("holiday_date", existing.holiday_date);
+      if (error) {
+        return apiError(422, "HOLIDAY_DELETE_FAILED", error.message);
+      }
+    } else {
+      const { error } = await db.from("holidays").delete().eq("id", id);
+      if (error) {
+        return apiError(422, "HOLIDAY_DELETE_FAILED", error.message);
+      }
+    }
+  } else {
+    const { error } = await db.from("holidays").delete().eq("id", id);
+    if (error) {
+      return apiError(422, "HOLIDAY_DELETE_FAILED", error.message);
+    }
   }
   await writeAuditLog({
     actorId: auth.actor.id,

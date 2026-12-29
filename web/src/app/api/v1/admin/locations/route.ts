@@ -23,11 +23,10 @@ export async function GET(request: NextRequest) {
     return auth.response;
   }
   const db = getSupabaseAdmin();
-  let query = db.from("locations").select("*").order("name", { ascending: true });
-  if (auth.actor.role !== "admin" && auth.actor.unitId) {
-    query = query.eq("unit_id", auth.actor.unitId);
-  }
-  const { data, error } = await query;
+  const { data, error } = await db
+    .from("locations")
+    .select("*")
+    .order("name", { ascending: true });
   if (error) {
     return apiError(500, "LOCATIONS_FETCH_FAILED", error.message);
   }
@@ -53,12 +52,16 @@ export async function POST(request: NextRequest) {
     return apiError(422, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Data lokasi tidak valid.");
   }
   const input = parsed.data;
-  const targetUnitId = input.unitId ?? actor.unitId;
+  const db = getSupabaseAdmin();
+  let targetUnitId = input.unitId ?? actor.unitId;
+  if (!targetUnitId) {
+    const { data: firstUnit } = await db.from("units").select("id").limit(1).maybeSingle();
+    targetUnitId = firstUnit?.id ?? null;
+  }
   if (!targetUnitId) {
     return apiError(422, "UNIT_REQUIRED", "unitId wajib ditentukan.");
   }
 
-  const db = getSupabaseAdmin();
   const { data: created, error } = await db
     .from("locations")
     .insert({

@@ -21,12 +21,22 @@ const LogSchema = z.object({
     .refine((s) => s.length > 0, {
       message: "Progres Kegiatan wajib diisi dan tidak boleh hanya berisi spasi."
     }),
+  progressPercent: z
+    .number()
+    .int("Persentase progres harus bilangan bulat 0-100.")
+    .min(0, "Persentase progres minimal 0%.")
+    .max(100, "Persentase progres maksimal 100%.")
+    .optional()
+    .default(100),
   obstacles: z.string().optional().nullable(),
   nextPlan: z.string().optional().nullable()
 });
 
 export async function POST(request: NextRequest) {
-  const auth = await requireActor(request, { allowedRoles: ["intern"] });
+  const auth = await requireActor(request, {
+    allowedRoles: ["intern"],
+    rateLimit: { scope: "intern:logs", maxRequests: 30 }
+  });
   if ("response" in auth) {
     return auth.response;
   }
@@ -67,6 +77,7 @@ export async function POST(request: NextRequest) {
       attendanceDayId: input.attendanceDayId ?? null,
       workDateWib: input.workDateWib ?? todayWib,
       progressSummary: input.progressSummary,
+      progressPercent: input.progressPercent,
       obstacles: input.obstacles ?? null,
       nextPlan: input.nextPlan ?? null
     });
@@ -137,12 +148,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { data: logRow, error: upsertErr } = await db
+  let { data: logRow, error: upsertErr } = await db
     .from("daily_logs")
     .upsert(
       {
         attendance_day_id: dayRow.id,
         progress_summary: input.progressSummary,
+        progress_percent: input.progressPercent,
         obstacles: input.obstacles?.trim() || null,
         next_plan: input.nextPlan?.trim() || null,
         updated_at: nowUtc.toISOString()
@@ -151,6 +163,25 @@ export async function POST(request: NextRequest) {
     )
     .select("*")
     .single();
+
+  if (upsertErr && upsertErr.code === "42703") {
+    const fallbackRes = await db
+      .from("daily_logs")
+      .upsert(
+        {
+          attendance_day_id: dayRow.id,
+          progress_summary: input.progressSummary,
+          obstacles: input.obstacles?.trim() || null,
+          next_plan: input.nextPlan?.trim() || null,
+          updated_at: nowUtc.toISOString()
+        },
+        { onConflict: "attendance_day_id" }
+      )
+      .select("*")
+      .single();
+    logRow = fallbackRes.data;
+    upsertErr = fallbackRes.error;
+  }
 
   if (upsertErr || !logRow) {
     return apiError(500, "LOG_SAVE_FAILED", upsertErr?.message ?? "Gagal menyimpan jurnal harian.");
@@ -164,7 +195,8 @@ export async function POST(request: NextRequest) {
     targetId: logRow.id,
     metadataSafe: {
       attendanceDayId: dayRow.id,
-      workDateWib: dayRow.work_date_wib
+      workDateWib: dayRow.work_date_wib,
+      progressPercent: input.progressPercent
     }
   });
 
@@ -172,6 +204,7 @@ export async function POST(request: NextRequest) {
     dailyLogId: logRow.id,
     attendanceDayId: dayRow.id,
     workDateWib: dayRow.work_date_wib,
+    progressPercent: (logRow as { progress_percent?: number }).progress_percent ?? input.progressPercent,
     dailyStatus: recalc.dailyStatus,
     checkoutUnlocked: true
   };

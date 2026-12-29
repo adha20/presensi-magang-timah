@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { getSupabaseAdmin, getSupabaseAnonClient } from "./supabase-admin";
 import { apiError } from "./http";
+import { enforceRateLimit } from "./rate-limit";
 import {
   resolveAccountAccessMode,
   type AccountAccessMode,
@@ -76,13 +77,29 @@ async function resolveSupabaseAuthUser(request: NextRequest) {
 
 export async function requireActor(
   request: NextRequest,
-  options?: { allowedRoles?: UserRole[] }
+  options?: {
+    allowedRoles?: UserRole[];
+    rateLimit?: { scope: string; maxRequests?: number; windowMs?: number };
+  }
 ): Promise<{ actor: AuthenticatedActor } | { response: ReturnType<typeof apiError> }> {
   const authUser = await resolveSupabaseAuthUser(request);
   if (!authUser) {
     return {
       response: apiError(401, "UNAUTHORIZED", "Sesi tidak sah atau sudah berakhir. Silakan login kembali.")
     };
+  }
+
+  if (options?.rateLimit) {
+    const blocked = await enforceRateLimit({
+      request,
+      scope: options.rateLimit.scope,
+      actorId: authUser.id,
+      maxRequests: options.rateLimit.maxRequests,
+      windowMs: options.rateLimit.windowMs
+    });
+    if (blocked) {
+      return { response: blocked };
+    }
   }
 
   const db = getSupabaseAdmin();

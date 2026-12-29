@@ -1,8 +1,9 @@
 /**
- * Menjalankan Web Dashboard + API Next.js (web/) dan Mobile App Expo (mobile/) bersamaan di satu terminal.
+ * Menjalankan Web Dashboard + API Next.js (web/), Mobile App Expo (mobile/),
+ * dan microservice FastAPI opsional (face-service/) bersamaan di satu terminal.
  * Cara pakai: npm run dev
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -33,13 +34,31 @@ function prefixLines(stream, prefix) {
   });
 }
 
+function detectPythonCommand(faceDir) {
+  if (!fs.existsSync(path.join(faceDir, ".env"))) {
+    return null;
+  }
+  const candidates = process.platform === "win32" ? ["python", "py"] : ["python3", "python"];
+  for (const cmd of candidates) {
+    const check = spawnSync(cmd, ["-c", "import fastapi, uvicorn, httpx, pydantic, python_multipart"], {
+      stdio: "ignore"
+    });
+    if (check.status === 0) {
+      return cmd;
+    }
+  }
+  return null;
+}
+
 const rootDir = process.cwd();
 const webDir = path.join(rootDir, "web");
 const mobileDir = path.join(rootDir, "mobile");
+const faceDir = path.join(rootDir, "face-service");
 const lanIp = detectLanIp();
+const pythonCmd = detectPythonCommand(faceDir);
 
 if (!fs.existsSync(path.join(webDir, ".env.local"))) {
-  console.warn("[PERINGATAN] File web/.env.local belum ada. Salin web/.env.example -> web/.env.local terlebih dahulu.");
+  console.warn("[PERINGATAN] File web/.env.local belum ada. Salin web/.env.example -> web/.env.local lalu isi kredensial Supabase.");
 }
 if (!fs.existsSync(path.join(mobileDir, ".env"))) {
   console.warn(
@@ -52,12 +71,31 @@ console.log(" Magang TIMAH — Web Dashboard + Backend API + Mobile Expo");
 console.log("-----------------------------------------------------------------");
 console.log(" [WEB]    http://localhost:3000");
 console.log(` [API HP] http://${lanIp}:3000`);
+if (pythonCmd) {
+  console.log(" [FACE]   http://127.0.0.1:8000 (FastAPI P2 aktif)");
+} else {
+  console.log(" [FACE]   Mode langsung Next.js (face-service/.env atau Python belum aktif)");
+}
 console.log(" [MOBILE] Expo Metro Server + QR Code akan tampil di bawah");
-console.log(" Tekan Ctrl+C untuk menghentikan kedua server.");
+console.log(" Tekan Ctrl+C untuk menghentikan seluruh server.");
 console.log("=================================================================");
 
 const isWindows = process.platform === "win32";
 const npmCmd = isWindows ? "npm.cmd" : "npm";
+
+let faceProc = null;
+if (pythonCmd) {
+  faceProc = spawn(
+    pythonCmd,
+    ["-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"],
+    {
+      cwd: faceDir,
+      stdio: ["ignore", "pipe", "pipe"]
+    }
+  );
+  prefixLines(faceProc.stdout, "\x1b[35m[FACE]\x1b[0m");
+  prefixLines(faceProc.stderr, "\x1b[35m[FACE]\x1b[0m");
+}
 
 const webProc = spawn(npmCmd, ["run", "dev"], {
   cwd: webDir,
@@ -78,6 +116,7 @@ let shuttingDown = false;
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (faceProc && !faceProc.killed) faceProc.kill();
   if (!webProc.killed) webProc.kill();
   if (!mobileProc.killed) mobileProc.kill();
   process.exit(code);
@@ -85,6 +124,16 @@ function shutdown(code = 0) {
 
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
+
+if (faceProc) {
+  faceProc.on("exit", (code) => {
+    if (!shuttingDown && code !== 0) {
+      console.warn(
+        `[FACE] Layanan FastAPI berhenti (kode ${code ?? 1}); Next.js tetap berjalan via fallback Face++.`
+      );
+    }
+  });
+}
 
 webProc.on("exit", (code) => {
   if (!shuttingDown) {

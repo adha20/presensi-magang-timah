@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getSupabaseAdmin, getEvidenceBucketName } from "./supabase-admin";
+import { getEvidenceRetentionDays, getSupabaseAdmin, getEvidenceBucketName } from "./supabase-admin";
 import type { ActiveInternshipContext } from "./auth-guard";
 import {
   calculateLatenessMinutes,
@@ -269,7 +269,7 @@ export async function recalculateAttendanceDay(
 
 export async function storeEvidenceFile(params: {
   ownerId: string;
-  kind: "attendance_in" | "attendance_out" | "leave_attachment";
+  kind: "attendance_in" | "attendance_out" | "leave_attachment" | "face_enrollment";
   buffer: Buffer;
   mimeType: "image/jpeg" | "application/pdf";
   widthPx: number | null;
@@ -293,6 +293,9 @@ export async function storeEvidenceFile(params: {
     throw new Error(`Gagal mengunggah bukti ke penyimpanan privat: ${uploadErr.message}`);
   }
 
+  const retentionDays = getEvidenceRetentionDays();
+  const retentionExpiresAt = new Date(Date.now() + retentionDays * 86_400_000).toISOString();
+
   const { data: evRow, error: insertErr } = await db
     .from("evidence")
     .insert({
@@ -304,7 +307,8 @@ export async function storeEvidenceFile(params: {
       file_size_bytes: params.buffer.length,
       width_px: params.widthPx,
       height_px: params.heightPx,
-      sha256: params.sha256
+      sha256: params.sha256,
+      retention_expires_at: retentionExpiresAt
     })
     .select("id")
     .single();

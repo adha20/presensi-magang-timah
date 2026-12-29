@@ -43,16 +43,22 @@ Seluruh logika domain dan aturan bisnis dijalankan secara otoritatif di sisi ser
    - Kunci sama + hash isi (`request_hash` SHA-256) identik -> mengembalikan `response_snapshot` yang sama (`status_code`) tanpa menulis transaksi ganda.
    - Kunci sama + hash isi berbeda -> ditolak dengan `409 IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD`.
 
-6. **Pembuat Laporan Excel `.xlsx` Aman (`web/src/lib/domain/xlsx-export.ts`):**
-   - Memakai `ExcelJS` di server untuk menghasilkan buffer `.xlsx` melalui `GET /api/v1/reports/attendance?format=xlsx`.
-   - Kolom terbatas pada rekap resmi (`Tanggal (WIB)`, `Kode Peserta`, `Nama Peserta`, `Unit`, `Nama Mentor`, `Nama Lokasi Kerja`, `Jam Masuk/Pulang Efektif (WIB)`, `Status Harian`, `Menit Terlambat`, `Penanda Koreksi`, `Kelengkapan Jurnal`, `Status Izin/Sakit`) tanpa membocorkan koordinat mentah, foto, URL privat, alasan pribadi izin/sakit, maupun isi penuh jurnal.
+6. **Pembuat Laporan Excel `.xlsx` & PDF `.pdf` Aman (`web/src/lib/domain/xlsx-export.ts`, `web/src/lib/domain/pdf-export.ts`):**
+   - Memakai `ExcelJS` dan `pdf-lib` di server untuk menghasilkan buffer `.xlsx` atau `.pdf` melalui `GET /api/v1/reports/attendance?format=xlsx|pdf`.
+   - Kolom terbatas pada rekap resmi (`Tanggal (WIB)`, `Kode Peserta`, `Nama Peserta`, `Unit`, `Nama Mentor`, `Nama Lokasi Kerja`, `Jam Masuk/Pulang Efektif (WIB)`, `Status Harian`, `Menit Terlambat`, `Penanda Koreksi`, `Kelengkapan Jurnal`, `Progres (%)`, `Status Izin/Sakit`) tanpa membocorkan koordinat mentah, foto, URL privat, alasan pribadi izin/sakit, maupun isi penuh jurnal.
    - `sanitizeSpreadsheetText` memberi prefiks kutip tunggal `'` pada teks berawalan `=`, `+`, `-`, `@`, `\t`, atau `\r` untuk mencegah formula injection.
+
+7. **Keamanan Laju Permintaan, Retensi Bukti, & Modul P1/P2:**
+   - **Rate Limiter Sliding-Window (`web/src/lib/server/rate-limit.ts`):** Membatasi permintaan berulang per aktor/IP (`429 RATE_LIMIT_EXCEEDED` + `Retry-After`) dan mencatat penolakan ke `audit_logs` tanpa menyertakan payload sensitif (`S-04`).
+   - **Pembersihan Retensi (`S-06`, `/api/v1/admin/retention/purge`):** Menghapus berkas bukti dari Private Storage ketika `retention_expires_at` terlewati serta menandai `deleted_at`.
+   - **Fitur Lanjutan P1 (`L-01`..`L-05`):** Penugasan terstruktur (`tasks`), notifikasi aman dalam aplikasi (`notifications`), peta titik lokasi & ekspor PDF (`reports/map`, `pdf-export.ts`), serta rubrik evaluasi akhir (`final_evaluations` yang baru terlihat peserta setelah `published`).
+   - **Verifikasi Wajah & Liveness P2 (`11.2`, `face-service/` & `web/src/lib/server/face-service.ts`):** Jembatan Python FastAPI + Face++ REST API (`/detect` & `/compare`) opsional saat `FACE_VERIFICATION_ENABLED=true`, dengan fallback aman ke jalur simulasi / `pending_review` bila kredensial atau service belum aktif.
 
 ---
 
-## 2. Arsitektur Database PostgreSQL (`supabase/migrations/001_schema.sql`)
+## 2. Arsitektur Database PostgreSQL (`001_schema.sql` & `004_p1_p2_full.sql`)
 
-Basis data terdiri atas **16 tabel** relasional yang memisahkan konfigurasi master, transaksi presensi, antrean tinjauan, idempotensi, dan jejak audit:
+Basis data terdiri atas **21 tabel** relasional (16 tabel inti P0 + 5 tabel lanjutan P1/P2) yang memisahkan konfigurasi master, transaksi presensi, antrean tinjauan, penugasan/evaluasi/notifikasi, biometrik P2, idempotensi, dan jejak audit:
 
 | No | Tabel | Peran & Constraint Integritas Kunci |
 | :---: | :--- | :--- |
@@ -72,6 +78,11 @@ Basis data terdiri atas **16 tabel** relasional yang memisahkan konfigurasi mast
 | 14 | `leave_requests` | Pengajuan `izin`/`sakit` beserta `attachment_evidence_id` wajib, `version`, keputusan Mentor. |
 | 15 | `request_keys` | Tabel idempotensi dengan PK `(actor_id, operation, idempotency_key)` menyimpan `request_hash` dan `response_snapshot`. |
 | 16 | `audit_logs` | Log jejak perubahan & akses sensitif. Trigger `trg_audit_logs_immutable` memblokir seluruh operasi `UPDATE` dan `DELETE` (append-only). |
+| 17 | `tasks` | *(P1 L-01)* Tugas terstruktur Mentor untuk peserta (`priority`, `due_date`, `status`, `linked_daily_log_id`, `version`). |
+| 18 | `notifications` | *(P1 L-03)* Notifikasi aman 1x per kejadian (`unique (user_id, dedup_key)` tanpa foto/alasan sensitif). |
+| 19 | `final_evaluations` | *(P1 L-05)* Rubrik nilai akhir magang Mentor; peserta hanya membaca entri berstatus `'published'`. |
+| 20 | `face_enrollments` | *(P2 11.2)* Pendaftaran wajah awal + catatan `consent_recorded` untuk penyedia `fastapi_facepp`, `facepp`, atau `simulation`. |
+| 21 | `face_verification_logs` | *(P2 11.2)* Jejak verifikasi 1:1 & skor liveness per event presensi. |
 
 ---
 
@@ -81,7 +92,7 @@ Basis data terdiri atas **16 tabel** relasional yang memisahkan konfigurasi mast
 - Seluruh tabel mengaktifkan RLS (`ENABLE ROW LEVEL SECURITY`).
 - Hak tulis langsung dari sisi klien (`anon`, `authenticated`) dicabut total menggunakan `REVOKE ALL ON ... FROM anon, authenticated`. Seluruh perubahan data wajib melewati Backend Route Handlers (yang memvalidasi aturan bisnis memakai `SUPABASE_SERVICE_ROLE_KEY`).
 - Role `authenticated` hanya diberi hak `SELECT` terfilter kebijakan RLS:
-  - `profiles`, `internships`, `attendance_days`, `attendance_events`, `daily_logs`, `log_comments`, `review_requests`, `leave_requests`: peserta melihat miliknya sendiri; mentor melihat peserta bimbingannya; admin melihat data unit kerjanya (`app_user_unit()`).
+  - `profiles`, `internships`, `attendance_days`, `attendance_events`, `daily_logs`, `log_comments`, `review_requests`, `leave_requests`, serta tabel P1/P2 (`tasks`, `final_evaluations`, `face_*`): peserta melihat miliknya sendiri; mentor melihat peserta bimbingannya; Admin melalui Backend Route Handlers & kebijakan P1/P2 (`004_p1_p2_full.sql`) mengelola data lintas seluruh unit (`app_user_role() = 'admin'`).
   - `evidence`: **hanya** pemilik (`owner_id = auth.uid()`) atau mentor pembimbing aktif. Admin tidak memiliki akses baca bawaan terhadap foto bukti mentah peserta.
   - `audit_logs`: hanya `admin` (`app_user_role() = 'admin'`).
 

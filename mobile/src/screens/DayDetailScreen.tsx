@@ -92,6 +92,13 @@ export function DayDetailScreen() {
               <Text style={styles.fieldTitle}>Hasil pekerjaan</Text>
               <Text style={styles.fieldBody}>{day.daily_logs.progress_summary}</Text>
 
+              {typeof day.daily_logs.progress_percent === "number" && (
+                <>
+                  <Text style={styles.fieldTitle}>Progres pekerjaan</Text>
+                  <Text style={styles.fieldBody}>{day.daily_logs.progress_percent}%</Text>
+                </>
+              )}
+
               {day.daily_logs.obstacles && (
                 <>
                   <Text style={styles.fieldTitle}>Kendala</Text>

@@ -15,6 +15,12 @@ import {
   storeEvidenceFile
 } from "@/lib/server/attendance-service";
 import { writeAuditLog } from "@/lib/server/audit";
+import { createSafeNotification } from "@/lib/server/notifications";
+import {
+  checkIdempotencyKey,
+  hashRequestPayload,
+  saveIdempotencyResponse
+} from "@/lib/server/idempotency";
 
 export async function GET(request: NextRequest) {
   const auth = await requireActor(request, { allowedRoles: ["intern"] });
@@ -41,7 +47,10 @@ export async function GET(request: NextRequest) {
 
 /** POST /api/v1/leaves — Pengajuan Izin/Sakit bebas radius kantor dengan lampiran wajib (FR-27). */
 export async function POST(request: NextRequest) {
-  const auth = await requireActor(request, { allowedRoles: ["intern"] });
+  const auth = await requireActor(request, {
+    allowedRoles: ["intern"],
+    rateLimit: { scope: "intern:leaves", maxRequests: 20 }
+  });
   if ("response" in auth) {
     return auth.response;
   }
@@ -105,6 +114,31 @@ export async function POST(request: NextRequest) {
     cleanAttachment = validateLeaveAttachment(rawBuf);
   } catch (err) {
     return apiError(422, "INVALID_ATTACHMENT", (err as Error).message);
+  }
+
+  const rawKey = request.headers.get("Idempotency-Key");
+  let idem: Awaited<ReturnType<typeof checkIdempotencyKey>> | null = null;
+  if (rawKey) {
+    const reqHash = hashRequestPayload({
+      leaveType,
+      startDate,
+      endDate,
+      reason,
+      attachmentSha256: cleanAttachment.sha256
+    });
+    const checked = await checkIdempotencyKey({
+      actorId: actor.id,
+      operation: "leaves:create",
+      rawKey,
+      requestHash: reqHash
+    });
+    if ("errorResponse" in checked) {
+      return checked.errorResponse;
+    }
+    if (checked.cachedResponse) {
+      return checked.cachedResponse;
+    }
+    idem = checked;
   }
 
   const db = getSupabaseAdmin();
@@ -175,16 +209,36 @@ export async function POST(request: NextRequest) {
       }
     });
 
-    return apiSuccess(
-      {
-        leaveRequestId: leaveRow.id,
-        leaveType,
-        status: leaveRow.status,
-        startDate,
-        endDate
-      },
-      201
-    );
+    await createSafeNotification({
+      userId: ctx.mentorId,
+      role: "mentor",
+      category: "leave_requested",
+      title: `Pengajuan ${leaveType} baru`,
+      bodySafe: `${actor.fullName} mengajukan ${leaveType} untuk ${startDate} s.d. ${endDate}.`,
+      href: `/mentor/leaves/${leaveRow.id}`,
+      dedupKey: `leave_new:${leaveRow.id}`
+    });
+
+    const responseBody = {
+      leaveRequestId: leaveRow.id,
+      leaveType,
+      status: leaveRow.status,
+      startDate,
+      endDate
+    };
+
+    if (idem) {
+      await saveIdempotencyResponse({
+        actorId: actor.id,
+        operation: "leaves:create",
+        key: idem.key,
+        requestHash: idem.requestHash,
+        statusCode: 201,
+        responseBody
+      });
+    }
+
+    return apiSuccess(responseBody, 201);
   } catch (err) {
     await rollbackEvidence(stored.evidenceId, stored.storageKey);
     return apiError(500, "LEAVE_SAVE_FAILED", (err as Error).message);

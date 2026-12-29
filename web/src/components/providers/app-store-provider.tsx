@@ -130,6 +130,15 @@ interface AppStoreContextValue {
     status?: string;
     filename?: string;
   }) => Promise<ActionResult<{ filename: string }>>;
+  downloadAttendancePdf: (params: {
+    dateFrom?: string;
+    dateTo?: string;
+    unitId?: string;
+    mentorId?: string;
+    locationId?: string;
+    status?: string;
+    filename?: string;
+  }) => Promise<ActionResult<{ filename: string }>>;
   decideReviewRequest: (payload: {
     requestId: string;
     decision: "approved" | "rejected";
@@ -281,17 +290,27 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const markNotificationRead = useCallback((id: string) => {
     setReadNotifIds((prev) => new Set(prev).add(id));
+    if (!id.startsWith("notif-")) {
+      void apiRequest(`/api/v1/notifications/${id}/read`, { method: "PATCH" }).catch(() => {});
+    }
   }, []);
 
   const markAllNotificationsRead = useCallback(
     (role: "admin" | "mentor") => {
+      let hasPersisted = false;
       setReadNotifIds((prev) => {
         const next = new Set(prev);
         for (const n of db.notifications) {
-          if (n.role === role) next.add(n.id);
+          if (n.role === role) {
+            next.add(n.id);
+            if (!n.id.startsWith("notif-")) hasPersisted = true;
+          }
         }
         return next;
       });
+      if (hasPersisted) {
+        void apiRequest("/api/v1/notifications/read-all", { method: "POST" }).catch(() => {});
+      }
     },
     [db.notifications]
   );
@@ -757,14 +776,15 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           const items = [1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({
             dayOfWeek,
             isWorkingDay: payload.workDays.includes(dayOfWeek),
-            checkInTime: payload.checkInTime,
-            checkOutTime: payload.checkOutTime,
+            checkInTime: dayOfWeek === 5 ? "08:00" : payload.checkInTime,
+            checkOutTime: dayOfWeek === 5 ? "17:00" : payload.checkOutTime,
             lateToleranceMinutes: payload.toleranceMinutes,
           }));
           await apiRequest("/api/v1/admin/schedules", {
             method: "PATCH",
             body: {
               unitId: payload.unitId,
+              applyToAllUnits: true,
               items,
             },
           });
@@ -786,6 +806,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             method: "POST",
             body: {
               unitId: payload.unitId ?? session?.user.unitId ?? db.units[0]?.id,
+              applyToAllUnits: !payload.unitId,
               holidayDate: payload.date,
               description: payload.name,
             },
@@ -803,7 +824,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     async (holidayId: string): Promise<ActionResult> =>
       runMutation(async () => {
         try {
-          await apiRequest(`/api/v1/admin/holidays?id=${encodeURIComponent(holidayId)}`, {
+          await apiRequest(`/api/v1/admin/holidays?id=${encodeURIComponent(holidayId)}&scope=all`, {
             method: "DELETE",
           });
           await hydrateFromServer();
@@ -833,8 +854,70 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const downloadAttendanceReportFile = useCallback(
+    async (
+      format: "xlsx" | "pdf",
+      params: {
+        dateFrom?: string;
+        dateTo?: string;
+        unitId?: string;
+        mentorId?: string;
+        locationId?: string;
+        status?: string;
+        filename?: string;
+      }
+    ): Promise<ActionResult<{ filename: string }>> =>
+      runMutation(async () => {
+        try {
+          const sp = new URLSearchParams();
+          sp.set("format", format);
+          if (params.dateFrom) sp.set("dateFrom", params.dateFrom);
+          if (params.dateTo) sp.set("dateTo", params.dateTo);
+          if (params.unitId && params.unitId !== "all") sp.set("unitId", params.unitId);
+          if (params.mentorId && params.mentorId !== "all") sp.set("mentorId", params.mentorId);
+          if (params.locationId && params.locationId !== "all") sp.set("locationId", params.locationId);
+          if (
+            params.status &&
+            params.status !== "all" &&
+            params.status !== "hadir" &&
+            params.status !== "terlambat" &&
+            params.status !== "izin_sakit"
+          ) {
+            sp.set("status", params.status);
+          }
+
+          const res = await fetch(`/api/v1/reports/attendance?${sp.toString()}`, {
+            credentials: "include",
+          });
+          if (!res.ok) {
+            const json = await res.json().catch(() => null);
+            return {
+              ok: false,
+              code: res.status,
+              message: json?.error?.message ?? `Gagal mengunduh file ${format.toUpperCase()}.`,
+            };
+          }
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const filename = params.filename ?? `rekap-presensi-${params.dateFrom ?? db.todayWib ?? "export"}.${format}`;
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+          await hydrateFromServer();
+          return { ok: true, data: { filename } };
+        } catch (err) {
+          return toErrorResult(err);
+        }
+      }),
+    [db.todayWib, hydrateFromServer, runMutation]
+  );
+
   const downloadAttendanceXlsx = useCallback(
-    async (params: {
+    (params: {
       dateFrom?: string;
       dateTo?: string;
       unitId?: string;
@@ -842,52 +925,21 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       locationId?: string;
       status?: string;
       filename?: string;
-    }): Promise<ActionResult<{ filename: string }>> => {
-      try {
-        const sp = new URLSearchParams();
-        sp.set("format", "xlsx");
-        if (params.dateFrom) sp.set("dateFrom", params.dateFrom);
-        if (params.dateTo) sp.set("dateTo", params.dateTo);
-        if (params.mentorId && params.mentorId !== "all") sp.set("mentorId", params.mentorId);
-        if (params.locationId && params.locationId !== "all") sp.set("locationId", params.locationId);
-        if (
-          params.status &&
-          params.status !== "all" &&
-          params.status !== "hadir" &&
-          params.status !== "terlambat" &&
-          params.status !== "izin_sakit"
-        ) {
-          sp.set("status", params.status);
-        }
+    }) => downloadAttendanceReportFile("xlsx", params),
+    [downloadAttendanceReportFile]
+  );
 
-        const res = await fetch(`/api/v1/reports/attendance?${sp.toString()}`, {
-          credentials: "include",
-        });
-        if (!res.ok) {
-          const json = await res.json().catch(() => null);
-          return {
-            ok: false,
-            code: res.status,
-            message: json?.error?.message ?? "Gagal mengunduh file Excel.",
-          };
-        }
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const filename = params.filename ?? `rekap-presensi-${params.dateFrom ?? db.todayWib ?? "export"}.xlsx`;
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        await hydrateFromServer();
-        return { ok: true, data: { filename } };
-      } catch (err) {
-        return toErrorResult(err);
-      }
-    },
-    [db.todayWib, hydrateFromServer]
+  const downloadAttendancePdf = useCallback(
+    (params: {
+      dateFrom?: string;
+      dateTo?: string;
+      unitId?: string;
+      mentorId?: string;
+      locationId?: string;
+      status?: string;
+      filename?: string;
+    }) => downloadAttendanceReportFile("pdf", params),
+    [downloadAttendanceReportFile]
   );
 
   const decideReviewRequest = useCallback(
@@ -1026,6 +1078,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       deleteHoliday,
       getSignedEvidenceUrl,
       downloadAttendanceXlsx,
+      downloadAttendancePdf,
       decideReviewRequest,
       decideLeaveRequest,
       addJournalComment,
@@ -1062,6 +1115,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       deleteHoliday,
       getSignedEvidenceUrl,
       downloadAttendanceXlsx,
+      downloadAttendancePdf,
       decideReviewRequest,
       decideLeaveRequest,
       addJournalComment,

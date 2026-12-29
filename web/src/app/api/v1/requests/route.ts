@@ -8,10 +8,16 @@ import {
   recalculateAttendanceDay
 } from "@/lib/server/attendance-service";
 import { writeAuditLog } from "@/lib/server/audit";
+import { createSafeNotification } from "@/lib/server/notifications";
 import {
   canSubmitCorrectionForDate,
   wibDateTimeToUtc
 } from "@/lib/domain/time-wib";
+import {
+  checkIdempotencyKey,
+  hashRequestPayload,
+  saveIdempotencyResponse
+} from "@/lib/server/idempotency";
 
 const CorrectionRequestSchema = z.object({
   type: z.enum(["in", "out"]),
@@ -27,6 +33,7 @@ const CorrectionRequestSchema = z.object({
   journal: z
     .object({
       progressSummary: z.string().transform((s) => s.trim()),
+      progressPercent: z.number().int().min(0).max(100).optional().default(100),
       obstacles: z.string().optional().nullable(),
       nextPlan: z.string().optional().nullable()
     })
@@ -60,7 +67,10 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireActor(request, { allowedRoles: ["intern"] });
+  const auth = await requireActor(request, {
+    allowedRoles: ["intern"],
+    rateLimit: { scope: "intern:requests", maxRequests: 25 }
+  });
   if ("response" in auth) {
     return auth.response;
   }
@@ -90,6 +100,32 @@ export async function POST(request: NextRequest) {
     return apiError(422, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Isian koreksi tidak valid.");
   }
   const input = parsed.data;
+
+  const rawKey = request.headers.get("Idempotency-Key");
+  let idem: Awaited<ReturnType<typeof checkIdempotencyKey>> | null = null;
+  if (rawKey) {
+    const reqHash = hashRequestPayload({
+      type: input.type,
+      date: input.date,
+      proposedTime: input.proposedTime,
+      reasonCategory: input.reasonCategory,
+      reasonNote: input.reasonNote,
+      parentRequestId: input.parentRequestId ?? null
+    });
+    const checked = await checkIdempotencyKey({
+      actorId: actor.id,
+      operation: "requests:create",
+      rawKey,
+      requestHash: reqHash
+    });
+    if ("errorResponse" in checked) {
+      return checked.errorResponse;
+    }
+    if (checked.cachedResponse) {
+      return checked.cachedResponse;
+    }
+    idem = checked;
+  }
 
   // Cek tenggat <= 3 hari kerja 23.59 WIB dan status periode/beku
   const deadlineCheck = canSubmitCorrectionForDate({
@@ -140,12 +176,21 @@ export async function POST(request: NextRequest) {
           "Untuk koreksi presensi pulang, Jurnal Harian wajib diisi terlebih dahulu."
         );
       }
-      await db.from("daily_logs").insert({
+      const { error: logErr } = await db.from("daily_logs").insert({
         attendance_day_id: dayRow.id,
         progress_summary: input.journal.progressSummary,
+        progress_percent: input.journal.progressPercent,
         obstacles: input.journal.obstacles?.trim() || null,
         next_plan: input.journal.nextPlan?.trim() || null
       });
+      if (logErr && logErr.code === "42703") {
+        await db.from("daily_logs").insert({
+          attendance_day_id: dayRow.id,
+          progress_summary: input.journal.progressSummary,
+          obstacles: input.journal.obstacles?.trim() || null,
+          next_plan: input.journal.nextPlan?.trim() || null
+        });
+      }
     }
   }
 
@@ -209,13 +254,33 @@ export async function POST(request: NextRequest) {
     }
   });
 
-  return apiSuccess(
-    {
-      requestId: reqRow.id,
-      status: reqRow.status,
-      dailyStatus: recalc.dailyStatus,
-      deadlineWib: deadlineCheck.deadlineWib
-    },
-    201
-  );
+  await createSafeNotification({
+    userId: ctx.mentorId,
+    role: "mentor",
+    category: "correction_requested",
+    title: `Koreksi ${input.type === "in" ? "masuk" : "pulang"} baru`,
+    bodySafe: `${actor.fullName} mengajukan koreksi untuk ${input.date}.`,
+    href: `/mentor/reviews/${reqRow.id}`,
+    dedupKey: `review_new:${reqRow.id}`
+  });
+
+  const responseBody = {
+    requestId: reqRow.id,
+    status: reqRow.status,
+    dailyStatus: recalc.dailyStatus,
+    deadlineWib: deadlineCheck.deadlineWib
+  };
+
+  if (idem) {
+    await saveIdempotencyResponse({
+      actorId: actor.id,
+      operation: "requests:create",
+      key: idem.key,
+      requestHash: idem.requestHash,
+      statusCode: 201,
+      responseBody
+    });
+  }
+
+  return apiSuccess(responseBody, 201);
 }

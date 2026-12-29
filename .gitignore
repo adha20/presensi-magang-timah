@@ -52,6 +52,9 @@ pnpm-debug.log*
 *.tmp
 *.bak
 scratch/
+__pycache__/
+**/__pycache__/
+*.pyc
 
 # OS & Editor files
 .DS_Store

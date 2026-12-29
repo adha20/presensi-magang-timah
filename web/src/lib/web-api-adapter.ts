@@ -37,6 +37,19 @@ export class ApiClientError extends Error {
   }
 }
 
+async function parseApiResponse<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  const parsed = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    throw new ApiClientError(
+      res.status,
+      parsed?.error?.code ?? "HTTP_ERROR",
+      parsed?.error?.message ?? `Permintaan gagal (kode ${res.status}).`
+    );
+  }
+  return parsed as T;
+}
+
 export async function apiRequest<T>(
   path: string,
   init: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {}
@@ -53,16 +66,20 @@ export async function apiRequest<T>(
     body,
     credentials: "include",
   });
-  const text = await res.text();
-  const parsed = text ? JSON.parse(text) : null;
-  if (!res.ok) {
-    throw new ApiClientError(
-      res.status,
-      parsed?.error?.code ?? "HTTP_ERROR",
-      parsed?.error?.message ?? `Permintaan gagal (kode ${res.status}).`
-    );
-  }
-  return parsed as T;
+  return parseApiResponse<T>(res);
+}
+
+export async function apiFormRequest<T>(
+  path: string,
+  formData: FormData,
+  method: "POST" | "PATCH" = "POST"
+): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    body: formData,
+    credentials: "include",
+  });
+  return parseApiResponse<T>(res);
 }
 
 export interface ServerMePayload {
@@ -193,6 +210,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
     reviewsRes,
     usersRes,
     auditRes,
+    notificationsRes,
   ] = await Promise.all([
     apiRequest<{ items: Array<{ id: string; code: string; name: string }> }>("/api/v1/admin/units"),
     apiRequest<{
@@ -279,6 +297,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
         daily_logs: {
           id: string;
           progress_summary: string;
+          progress_percent?: number | null;
           obstacles: string | null;
           next_plan: string | null;
           created_at?: string;
@@ -379,6 +398,18 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
           }>;
         }>("/api/v1/admin/audit-logs?limit=100")
       : Promise.resolve({ items: [] }),
+    apiRequest<{
+      items: Array<{
+        id: string;
+        role: "intern" | "mentor" | "admin";
+        category: string;
+        title: string;
+        body_safe: string;
+        href: string | null;
+        is_read: boolean;
+        created_at: string;
+      }>;
+    }>("/api/v1/notifications?limit=40").catch(() => ({ items: [] })),
   ]);
 
   const units: Unit[] = unitsRes.items.map((u) => ({
@@ -388,12 +419,21 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
   }));
   const unitNameMap = new Map(units.map((u) => [u.id, u.name]));
 
-  const holidays: HolidayItem[] = holidaysRes.items.map((h) => ({
-    id: h.id,
-    date: h.holiday_date,
-    name: h.description,
-    unitId: h.unit_id,
-  }));
+  const holidaySeen = new Set<string>();
+  const holidays: HolidayItem[] = [];
+  for (const h of holidaysRes.items) {
+    const dedupKey = `${h.holiday_date}::${h.description}`;
+    if (me.actor.role === "admin" && holidaySeen.has(dedupKey)) {
+      continue;
+    }
+    holidaySeen.add(dedupKey);
+    holidays.push({
+      id: h.id,
+      date: h.holiday_date,
+      name: h.description,
+      unitId: h.unit_id,
+    });
+  }
 
   // Map 7 baris jadwal per unit ke bentuk WorkSchedule UI
   const scheduleByUnit = new Map<string, typeof schedulesRes.items>();
@@ -667,6 +707,10 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
               : firstLine
             : `Jurnal ${formatTanggalPendek(d.work_date_wib)}`,
         progressSummary: d.daily_logs.progress_summary,
+        progressPercent:
+          typeof d.daily_logs.progress_percent === "number"
+            ? d.daily_logs.progress_percent
+            : undefined,
         obstacles: d.daily_logs.obstacles ?? undefined,
         nextPlan: d.daily_logs.next_plan ?? undefined,
         submittedAtWib: logDt.timeWib,
@@ -801,6 +845,28 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
     }
   }
 
+  const serverNotifications: NotificationItem[] = notificationsRes.items
+    .filter((n) => n.role === "admin" || n.role === "mentor")
+    .map((n) => {
+      const notifRole: "admin" | "mentor" = n.role === "admin" ? "admin" : "mentor";
+      const dt = toWibDateTimeDisplay(n.created_at);
+      const tone: NotificationItem["tone"] = n.category.includes("leave")
+        ? "teal"
+        : n.category.includes("review") || n.category.includes("reminder")
+        ? "warning"
+        : "info";
+      return {
+        id: n.id,
+        role: notifRole,
+        title: n.title,
+        description: n.body_safe,
+        href: n.href ?? (notifRole === "admin" ? "/admin/reports/requests" : "/mentor/reviews"),
+        isRead: Boolean(n.is_read),
+        createdAtLabel: `${dt.timeWib} WIB`,
+        tone,
+      };
+    });
+
   return {
     units,
     users,
@@ -814,7 +880,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
     reviewRequests,
     leaveRequests,
     auditLogs,
-    notifications,
+    notifications: serverNotifications.length > 0 ? serverNotifications : notifications,
     trendPoints,
     todayWib,
   };

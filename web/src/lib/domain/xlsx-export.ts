@@ -21,6 +21,7 @@ export interface AttendanceExportRow {
   lateMinutes: number;
   isCorrected: boolean;
   hasDailyLog: boolean;
+  progressPercent?: number | null;
   leaveStatusLabel: string | null;
 }
 
@@ -65,6 +66,7 @@ export async function generateAttendanceXlsxBuffer(
     { header: "Menit Terlambat", key: "lateMinutes", width: 16 },
     { header: "Penanda Koreksi", key: "isCorrected", width: 16 },
     { header: "Kelengkapan Jurnal", key: "hasDailyLog", width: 19 },
+    { header: "Progres (%)", key: "progressPercent", width: 14 },
     { header: "Status Izin/Sakit", key: "leaveStatusLabel", width: 20 }
   ];
 
@@ -92,6 +94,10 @@ export async function generateAttendanceXlsxBuffer(
       lateMinutes: row.lateMinutes,
       isCorrected: row.isCorrected ? "Ya" : "Tidak",
       hasDailyLog: row.hasDailyLog ? "Tersedia" : "Belum",
+      progressPercent:
+        row.hasDailyLog && typeof row.progressPercent === "number"
+          ? `${row.progressPercent}%`
+          : "-",
       leaveStatusLabel: sanitizeSpreadsheetText(row.leaveStatusLabel ?? "-")
     });
 

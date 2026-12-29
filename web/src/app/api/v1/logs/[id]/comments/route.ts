@@ -4,6 +4,7 @@ import { requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
+import { createSafeNotification } from "@/lib/server/notifications";
 import { toWibDateString, toWibTimeString } from "@/lib/domain/time-wib";
 
 const CommentSchema = z.object({
@@ -39,7 +40,7 @@ export async function POST(
   const db = getSupabaseAdmin();
   const { data: logRow } = await db
     .from("daily_logs")
-    .select("id, attendance_day:attendance_days(internship:internships(mentor_id))")
+    .select("id, attendance_day:attendance_days(work_date_wib, internship:internships(intern_id, mentor_id))")
     .eq("id", logId)
     .maybeSingle();
 
@@ -48,7 +49,8 @@ export async function POST(
   }
 
   const dayJoin = logRow.attendance_day as unknown as {
-    internship?: { mentor_id?: string };
+    work_date_wib?: string;
+    internship?: { intern_id?: string; mentor_id?: string };
   } | null;
   if (dayJoin?.internship?.mentor_id !== actor.id) {
     return apiError(403, "FORBIDDEN", "Anda bukan pembimbing peserta jurnal ini.");
@@ -76,6 +78,15 @@ export async function POST(
     targetType: "daily_log",
     targetId: logId,
     metadataSafe: { commentId: commentRow.id }
+  });
+
+  await createSafeNotification({
+    userId: dayJoin?.internship?.intern_id,
+    role: "intern",
+    category: "journal_comment",
+    title: "Komentar baru dari Mentor",
+    bodySafe: `Mentor menambahkan komentar pada jurnal tanggal ${dayJoin?.work_date_wib ?? "terkait"}.`,
+    dedupKey: `log_comment:${commentRow.id}`
   });
 
   return apiSuccess(

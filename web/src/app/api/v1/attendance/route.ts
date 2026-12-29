@@ -19,6 +19,7 @@ export async function GET(request: NextRequest) {
   const dateFrom = url.searchParams.get("dateFrom");
   const dateTo = url.searchParams.get("dateTo");
   const statusFilter = url.searchParams.get("status");
+  const unitIdFilter = url.searchParams.get("unitId");
   const internIdFilter = url.searchParams.get("internId");
   const mentorIdFilter = url.searchParams.get("mentorId");
   const locationIdFilter = url.searchParams.get("locationId");
@@ -36,6 +37,8 @@ export async function GET(request: NextRequest) {
     internQuery = internQuery.eq("intern_id", actor.id);
   } else if (actor.role === "mentor") {
     internQuery = internQuery.eq("mentor_id", actor.id);
+  } else if (unitIdFilter && unitIdFilter !== "all") {
+    internQuery = internQuery.eq("unit_id", unitIdFilter);
   }
 
   if (internIdFilter && actor.role !== "intern") {
