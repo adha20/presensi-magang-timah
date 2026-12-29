@@ -29,9 +29,12 @@ import {
 export default function MentorReviewDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { db, decideReviewRequest, recordEvidenceAccess } = useAppStore();
+  const { db, decideReviewRequest, getSignedEvidenceUrl } = useAppStore();
 
   const [photoOpen, setPhotoOpen] = useState(false);
+  const [signedPhotoUrl, setSignedPhotoUrl] = useState<string | null>(null);
+  const [loadingPhoto, setLoadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [decisionType, setDecisionType] = useState<
     "approved" | "rejected" | null
   >(null);
@@ -61,22 +64,38 @@ export default function MentorReviewDetailPage() {
     ? db.dailyLogs.find((l) => l.attendanceDayId === day.id)
     : undefined;
 
-  const handleOpenPhoto = () => {
-    recordEvidenceAccess(
-      `${req.evidenceLabel ?? "Foto presensi"} · ${intern?.internCode ?? "-"}`
-    );
+  const handleOpenPhoto = async () => {
     setPhotoOpen(true);
+    setSignedPhotoUrl(null);
+    setPhotoError(null);
+    if (!req.evidenceId) {
+      setPhotoError("Bukti foto tidak tersedia untuk kasus ini.");
+      return;
+    }
+    setLoadingPhoto(true);
+    const res = await getSignedEvidenceUrl(req.evidenceId);
+    setLoadingPhoto(false);
+    if (!res.ok || !res.data?.signedUrl) {
+      setPhotoError(
+        res.ok ? "URL foto tidak tersedia." : res.message
+      );
+      return;
+    }
+    setSignedPhotoUrl(res.data.signedUrl);
   };
 
-  const handleDecision = (decision: "approved" | "rejected", reason: string) => {
-    const res = decideReviewRequest({
+  const handleDecision = async (
+    decision: "approved" | "rejected",
+    reason: string
+  ) => {
+    const res = await decideReviewRequest({
       requestId: req.id,
       decision,
       reason,
     });
     if (!res.ok) {
       toast.error(res.message);
-      return;
+      return false;
     }
     toast.success(
       decision === "approved"
@@ -84,6 +103,7 @@ export default function MentorReviewDetailPage() {
         : "Pengajuan berhasil ditolak."
     );
     router.push("/mentor/reviews");
+    return true;
   };
 
   return (
@@ -277,27 +297,36 @@ export default function MentorReviewDetailPage() {
         </div>
       </div>
 
-      {/* Modal Bukti Presensi (TW 108) */}
+      {/* Modal Bukti Presensi (Signed URL privat, tercatat di audit_logs) */}
       <Dialog open={photoOpen} onOpenChange={setPhotoOpen}>
         <DialogContent className="max-w-[460px]">
           <DialogHeader>
             <DialogTitle>Bukti presensi</DialogTitle>
           </DialogHeader>
           <div className="px-6 py-7 flex flex-col items-center text-center">
-            <div className="h-[220px] w-[195px] rounded-[12px] border border-border-default bg-[#e6decf] overflow-hidden">
-              <svg viewBox="0 0 180 210" className="h-full w-full" aria-hidden="true">
-                <rect width="180" height="210" fill="#d9cfc0" />
-                <ellipse cx="90" cy="78" rx="46" ry="52" fill="#e4c58c" />
-                <path d="M40 210 C40 155, 62 140, 90 140 C118 140, 140 155, 140 210 Z" fill="#f7f5f0" />
-                <path d="M76 132 L90 154 L104 132" fill="#edd8c4" />
-                <ellipse cx="90" cy="84" rx="28" ry="34" fill="#ecd2ba" />
-              </svg>
-            </div>
+            {loadingPhoto ? (
+              <div className="flex h-[240px] w-[220px] items-center justify-center rounded-[12px] border border-border-default bg-surface-subtle text-[13px] text-text-muted">
+                Memuat tautan foto privat...
+              </div>
+            ) : signedPhotoUrl ? (
+              <div className="w-full max-w-[320px] rounded-[12px] border border-border-default bg-surface-subtle overflow-hidden">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={signedPhotoUrl}
+                  alt={`Bukti presensi ${intern?.fullName ?? ""}`}
+                  className="max-h-[320px] w-full object-contain bg-black/5"
+                />
+              </div>
+            ) : (
+              <div className="flex h-[180px] w-full items-center justify-center rounded-[12px] border border-border-default bg-status-danger-bg px-4 text-[13px] text-[#c93b2f]">
+                {photoError ?? "Bukti foto tidak dapat dimuat."}
+              </div>
+            )}
             <p className="mt-4 text-[15px] font-bold text-brand-navy">
               {intern?.fullName} &nbsp;·&nbsp; {req.submittedAtWib} WIB
             </p>
             <p className="mt-1 text-[12px] text-text-muted">
-              Ilustrasi bukti privat. Akses dicatat dalam log audit.
+              Akses melalui Private Storage (berlaku 60 detik) dicatat dalam log audit.
             </p>
             <Button className="mt-6" onClick={() => setPhotoOpen(false)}>
               Kembali ke tinjauan

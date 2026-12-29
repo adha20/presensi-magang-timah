@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "Magang TIMAH",
+    "slug": "presensi-magang-timah-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Kamera depan digunakan untuk mengambil foto langsung saat presensi masuk dan pulang.",
+        "NSLocationWhenInUseUsageDescription": "Lokasi GPS hanya dibaca sekali saat Anda menekan presensi masuk atau pulang."
+      }
+    },
+    "android": {
+      "package": "id.timah.presensimagang",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Izinkan kamera untuk mengambil bukti foto langsung saat presensi masuk dan pulang."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Izinkan lokasi agar server dapat memverifikasi jarak dari lokasi penugasan."
+        }
+      ]
+    ]
+  }
+}

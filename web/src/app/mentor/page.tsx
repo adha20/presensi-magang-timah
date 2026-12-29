@@ -25,9 +25,9 @@ import { ExportExcelModal } from "@/components/shared/export-excel-modal";
 import { Button } from "@/components/ui/button";
 
 export default function MentorOverviewPage() {
-  const { db, session } = useAppStore();
-  const today = APP_CONFIG.SIMULATION_TODAY_WIB;
-  const mentorId = session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
+  const { db, session, todayWib } = useAppStore();
+  const today = todayWib;
+  const mentorId = session?.user.id ?? "";
   const mentorUser = db.users.find((u) => u.id === mentorId);
   const unit = db.units.find((u) => u.id === mentorUser?.unitId);
 
@@ -95,7 +95,7 @@ export default function MentorOverviewPage() {
             Ringkasan bimbingan
           </h1>
           <p className="mt-1 text-[14px] text-text-secondary">
-            {formatHariTanggal(today)} &nbsp;/&nbsp; {unit?.name ?? "Non-ERP"}
+            {formatHariTanggal(today)} &nbsp;/&nbsp; {unit?.name ?? "-"}
           </p>
         </div>
         <Button onClick={() => setExportOpen(true)}>
@@ -289,9 +289,9 @@ export default function MentorOverviewPage() {
                     </Link>
                   </td>
                   <td className="px-4 py-3.5 text-text-primary">
-                    {r.location.id === "loc-kantor-pusat"
-                      ? r.location.name
-                      : `${r.location.name}, ${r.location.region}`}
+                    {r.location.region && r.location.region !== "-"
+                      ? `${r.location.name}, ${r.location.region}`
+                      : r.location.name}
                   </td>
                   <td
                     className={`px-4 py-3.5 tabular-nums ${
@@ -332,6 +332,7 @@ export default function MentorOverviewPage() {
         scopeLabel={`Bimbingan ${mentorUser?.fullName ?? "Mentor"} · ${unit?.name ?? ""}`}
         rows={rows}
         filenamePrefix="rekap-presensi-mentor"
+        filter={{ date: today, mentorId }}
       />
     </div>
   );

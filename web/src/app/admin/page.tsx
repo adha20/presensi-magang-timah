@@ -19,7 +19,6 @@ import {
   computeKpiSummary,
   queryAttendanceRows,
 } from "@/services/attendance.service";
-import { APP_CONFIG } from "@/lib/config";
 import {
   formatHariTanggal,
   formatRentangPeriode,
@@ -37,8 +36,8 @@ import { AddInternModal } from "@/components/admin/add-intern-modal";
 import { Button } from "@/components/ui/button";
 
 export default function AdminOverviewPage() {
-  const { db } = useAppStore();
-  const today = APP_CONFIG.SIMULATION_TODAY_WIB;
+  const { db, todayWib } = useAppStore();
+  const today = todayWib;
   const [exportOpen, setExportOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [trendRange, setTrendRange] = useState<"10" | "5">("10");
@@ -154,7 +153,7 @@ export default function AdminOverviewPage() {
                 Tren kehadiran
               </h2>
               <p className="mt-0.5 text-[13px] text-text-secondary">
-                Jumlah peserta hadir · Desember 2026
+                Jumlah peserta hadir · {new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric", timeZone: "Asia/Jakarta" }).format(new Date(`${today}T00:00:00+07:00`))}
               </p>
             </div>
             <button
@@ -268,6 +267,7 @@ export default function AdminOverviewPage() {
         scopeLabel="Semua unit yang diizinkan"
         rows={allTodayRows}
         filenamePrefix="rekap-presensi-admin"
+        filter={{ date: today }}
       />
       <AddInternModal open={addOpen} onOpenChange={setAddOpen} />
     </div>

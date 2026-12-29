@@ -29,7 +29,7 @@ import type { LocationItem } from "@/types/domain";
 export default function AdminLocationsPage() {
   const { db, saveLocation } = useAppStore();
   const [selectedId, setSelectedId] = useState(
-    db.locations[0]?.id ?? "loc-kantor-pusat"
+    db.locations[0]?.id ?? ""
   );
   const selected =
     db.locations.find((l) => l.id === selectedId) ?? db.locations[0];
@@ -42,6 +42,7 @@ export default function AdminLocationsPage() {
   const [lng, setLng] = useState("106.109410");
   const [radius, setRadius] = useState("150");
   const [status, setStatus] = useState<"aktif" | "nonaktif">("aktif");
+  const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const openAdd = () => {
@@ -68,10 +69,11 @@ export default function AdminLocationsPage() {
     setModalOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    const res = saveLocation({
+    setSubmitting(true);
+    const res = await saveLocation({
       id: editingId,
       name,
       region,
@@ -80,6 +82,7 @@ export default function AdminLocationsPage() {
       radiusMeters: Number(radius),
       isActive: status === "aktif",
     });
+    setSubmitting(false);
     if (!res.ok) {
       setFormError(res.message);
       return;
@@ -314,11 +317,14 @@ export default function AdminLocationsPage() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={submitting}
                 onClick={() => setModalOpen(false)}
               >
                 Batal
               </Button>
-              <Button type="submit">Simpan lokasi</Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? "Menyimpan..." : "Simpan lokasi"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

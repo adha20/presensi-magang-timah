@@ -6,7 +6,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Sistem Presensi & Monitoring Magang — PT TIMAH Tbk",
   description:
-    "Portal web Admin HC dan Mentor untuk pengelolaan presensi, jurnal harian, penempatan, dan pemantauan magang PT TIMAH (Persero) Tbk.",
+    "Portal web Admin dan Mentor untuk pengelolaan presensi, jurnal harian, penempatan, dan pemantauan magang PT TIMAH (Persero) Tbk.",
 };
 
 export default function RootLayout({

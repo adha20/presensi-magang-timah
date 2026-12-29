@@ -5,16 +5,14 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { queryAttendanceRows } from "@/services/attendance.service";
-import { APP_CONFIG } from "@/lib/config";
 import { formatHariTanggal } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { DotPillBadge } from "@/components/shared/status-badge";
 
 export default function MentorJournalsPage() {
-  const { db, session } = useAppStore();
-  const today = APP_CONFIG.SIMULATION_TODAY_WIB;
-  const mentorId =
-    session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
+  const { db, session, todayWib } = useAppStore();
+  const today = todayWib;
+  const mentorId = session?.user.id ?? "";
 
   const rows = useMemo(
     () =>

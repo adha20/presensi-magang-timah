@@ -37,11 +37,11 @@ next-env.d.ts
 !.env.example
 !**/.env.example
 
-# Dokumentasi lokal & berkas non-kode (tidak perlu di-push ke GitHub)
+# Dokumentasi lokal & berkas non-kode
 *.md
 *.pdf
-# Aktifkan baris di bawah ini jika ingin README.md ikut di-push:
-# !README.md
+!README.md
+!docs/**/*.md
 
 # Logs & temporary files
 *.log

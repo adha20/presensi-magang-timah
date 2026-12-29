@@ -3,6 +3,8 @@ export type UserRole = "admin" | "mentor" | "intern";
 export type DailyStatus =
   | "tidak_terjadwal"
   | "menunggu_tinjauan"
+  | "izin_disetujui"
+  | "sakit_disetujui"
   | "lengkap"
   | "perlu_perbaikan"
   | "sudah_masuk"
@@ -151,6 +153,7 @@ export interface ReviewRequest {
   reasonCategory?: string;
   reasonNote: string;
   hasEvidencePhoto: boolean;
+  evidenceId?: string | null;
   evidenceLabel?: string;
   status: RequestStatus;
   version: number;
@@ -172,6 +175,8 @@ export interface LeaveRequest {
   submittedAtWib: string; // "07.36"
   reason: string;
   attachmentName: string;
+  attachmentEvidenceId?: string | null;
+  attachmentMimeType?: string | null;
   hasConflict: boolean;
   status: RequestStatus;
   version: number;
@@ -250,5 +255,6 @@ export interface DatabaseState {
   auditLogs: AuditLog[];
   notifications: NotificationItem[];
   trendPoints: AttendanceTrendPoint[];
+  todayWib?: string;
 }
 

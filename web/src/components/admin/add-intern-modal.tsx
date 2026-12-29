@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -36,7 +36,8 @@ export function AddInternModal({
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
-  const [unitId, setUnitId] = useState(db.units[0]?.id ?? "unit-non-erp");
+  const [password, setPassword] = useState("");
+  const [unitId, setUnitId] = useState(db.units[0]?.id ?? "");
   const [internCode, setInternCode] = useState(
     `MG-${String(nextNum).padStart(3, "0")}`
   );
@@ -46,12 +47,22 @@ export function AddInternModal({
   );
   const [startDate, setStartDate] = useState("2026-12-01");
   const [endDate, setEndDate] = useState("2026-12-31");
+  const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdName, setCreatedName] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!unitId && db.units[0]?.id) setUnitId(db.units[0].id);
+    if (!mentorId && mentors[0]?.id) setMentorId(mentors[0].id);
+    if (!baseLocationId && db.locations[0]?.id) {
+      setBaseLocationId(db.locations[0].id);
+    }
+  }, [db.units, mentors, db.locations, unitId, mentorId, baseLocationId]);
 
   const reset = () => {
     setFullName("");
     setEmail("");
+    setPassword("");
     setErrorMsg(null);
     setCreatedName(null);
   };
@@ -60,18 +71,21 @@ export function AddInternModal({
     const code = `MG-${String(db.users.filter((u) => u.role === "intern").length + 1).padStart(3, "0")}`;
     setFullName("Siti Rahmawati");
     setEmail(`siti.${code.toLowerCase()}@magang.example`);
+    setPassword("DemoPassword123!");
     setInternCode(code);
     setStartDate("2026-12-01");
     setEndDate("2027-01-31");
     setErrorMsg(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    const res = addIntern({
+    setSubmitting(true);
+    const res = await addIntern({
       fullName,
       email,
+      password,
       unitId,
       internCode,
       mentorId,
@@ -79,6 +93,7 @@ export function AddInternModal({
       startDate,
       endDate,
     });
+    setSubmitting(false);
     if (!res.ok) {
       setErrorMsg(res.message);
       return;
@@ -146,6 +161,18 @@ export function AddInternModal({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="nama@magang.example"
+                    required
+                  />
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label htmlFor="add-password">Kata sandi awal</Label>
+                  <Input
+                    id="add-password"
+                    type="password"
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimal 8 karakter"
                     required
                   />
                 </div>
@@ -246,11 +273,14 @@ export function AddInternModal({
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={submitting}
                   onClick={() => handleClose(false)}
                 >
                   Batal
                 </Button>
-                <Button type="submit">Simpan peserta</Button>
+                <Button type="submit" disabled={submitting}>
+                  {submitting ? "Menyimpan..." : "Simpan peserta"}
+                </Button>
               </div>
             </DialogFooter>
           </form>

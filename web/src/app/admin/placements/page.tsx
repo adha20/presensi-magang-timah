@@ -41,7 +41,7 @@ function PlacementsInner() {
     searchParams.get("tab") === "field" ? "field" : "base"
   );
   const [selectedInternId, setSelectedInternId] = useState(
-    interns[0]?.id ?? "int-026"
+    interns[0]?.id ?? ""
   );
 
   const selectedIntern = interns.find((u) => u.id === selectedInternId);
@@ -51,12 +51,12 @@ function PlacementsInner() {
   );
 
   // Base form state
-  const [unitId, setUnitId] = useState(selectedIp?.unitId ?? db.units[0].id);
+  const [unitId, setUnitId] = useState(selectedIp?.unitId ?? db.units[0]?.id ?? "");
   const [mentorId, setMentorId] = useState(
-    selectedIp?.mentorId ?? mentors[0].id
+    selectedIp?.mentorId ?? mentors[0]?.id ?? ""
   );
   const [baseLocationId, setBaseLocationId] = useState(
-    selectedIp?.baseLocationId ?? db.locations[0].id
+    selectedIp?.baseLocationId ?? db.locations[0]?.id ?? ""
   );
   const [startDate, setStartDate] = useState(
     selectedIp?.startDate ?? "2026-12-01"
@@ -65,10 +65,34 @@ function PlacementsInner() {
 
   // Field assignment form state
   const [fieldLocId, setFieldLocId] = useState(
-    db.locations.find((l) => l.id === "loc-lokasi-b")?.id ?? db.locations[0].id
+    db.locations.find((l) => l.isActive && l.id !== baseLocationId)?.id ??
+      db.locations[0]?.id ??
+      ""
   );
   const [fieldStart, setFieldStart] = useState("2026-12-28");
   const [fieldEnd, setFieldEnd] = useState("2026-12-29");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (
+      (!selectedInternId || !interns.some((u) => u.id === selectedInternId)) &&
+      interns[0]?.id
+    ) {
+      setSelectedInternId(interns[0].id);
+    }
+  }, [interns, selectedInternId]);
+
+  useEffect(() => {
+    if (!unitId && db.units[0]?.id) setUnitId(db.units[0].id);
+    if (!mentorId && mentors[0]?.id) setMentorId(mentors[0].id);
+    if (!baseLocationId && db.locations[0]?.id) {
+      setBaseLocationId(db.locations[0].id);
+    }
+    if (!fieldLocId && db.locations[0]?.id) {
+      const alt = db.locations.find((l) => l.isActive && l.id !== baseLocationId);
+      setFieldLocId(alt?.id ?? db.locations[0].id);
+    }
+  }, [db.units, mentors, db.locations, unitId, mentorId, baseLocationId, fieldLocId]);
 
   useEffect(() => {
     if (!selectedIp) return;
@@ -94,9 +118,10 @@ function PlacementsInner() {
     return formatTanggalPanjang(dt.toISOString().slice(0, 10));
   }, [fieldEnd]);
 
-  const handleSaveBase = (e: React.FormEvent) => {
+  const handleSaveBase = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = updatePlacement({
+    setSubmitting(true);
+    const res = await updatePlacement({
       internId: selectedInternId,
       unitId,
       mentorId,
@@ -104,6 +129,7 @@ function PlacementsInner() {
       startDate,
       endDate,
     });
+    setSubmitting(false);
     if (!res.ok) {
       toast.error(res.message);
       return;
@@ -111,14 +137,16 @@ function PlacementsInner() {
     toast.success("Data penempatan utama tersimpan.");
   };
 
-  const handleSaveField = (e: React.FormEvent) => {
+  const handleSaveField = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = addFieldAssignment({
+    setSubmitting(true);
+    const res = await addFieldAssignment({
       internId: selectedInternId,
       locationId: fieldLocId,
       startDate: fieldStart,
       endDate: fieldEnd,
     });
+    setSubmitting(false);
     if (!res.ok) {
       toast.error(res.message);
       return;
@@ -258,7 +286,7 @@ function PlacementsInner() {
                       <SelectContent>
                         {db.locations.map((l) => (
                           <SelectItem key={l.id} value={l.id}>
-                            {l.name}, {l.region}
+                            {l.region && l.region !== "-" ? `${l.name}, ${l.region}` : l.name}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -303,7 +331,7 @@ function PlacementsInner() {
                     <SelectContent>
                       {db.locations.map((l) => (
                         <SelectItem key={l.id} value={l.id}>
-                          {l.name}, {l.region}
+                          {l.region && l.region !== "-" ? `${l.name}, ${l.region}` : l.name}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -346,12 +374,13 @@ function PlacementsInner() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={submitting}
                 onClick={() => setTab("base")}
               >
                 Batal
               </Button>
-              <Button type="submit" className="min-w-[128px]">
-                Simpan
+              <Button type="submit" disabled={submitting} className="min-w-[128px]">
+                {submitting ? "Menyimpan..." : "Simpan"}
               </Button>
             </div>
           </form>
@@ -398,7 +427,9 @@ function PlacementsInner() {
                 <p className="mt-0.5 font-semibold text-brand-navy flex items-center gap-1.5">
                   <MapPin className="h-3.5 w-3.5 text-text-muted" />
                   {baseLocObj
-                    ? `${baseLocObj.name}, ${baseLocObj.region}`
+                    ? baseLocObj.region && baseLocObj.region !== "-"
+                      ? `${baseLocObj.name}, ${baseLocObj.region}`
+                      : baseLocObj.name
                     : "-"}
                 </p>
               </div>
@@ -414,7 +445,9 @@ function PlacementsInner() {
                     </p>
                     <p className="text-text-secondary">
                       {latestFieldLoc
-                        ? `${latestFieldLoc.name}, ${latestFieldLoc.region}`
+                        ? latestFieldLoc.region && latestFieldLoc.region !== "-"
+                          ? `${latestFieldLoc.name}, ${latestFieldLoc.region}`
+                          : latestFieldLoc.name
                         : "-"}
                     </p>
                   </>

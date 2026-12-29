@@ -4,15 +4,13 @@ import React, { useMemo } from "react";
 import Link from "next/link";
 import { ChevronRight, Lock } from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
-import { APP_CONFIG } from "@/lib/config";
 import { formatHariTanggal } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { RequestStatusBadge } from "@/components/shared/status-badge";
 
 export default function MentorReviewsPage() {
-  const { db, session } = useAppStore();
-  const mentorId =
-    session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
+  const { db, session, todayWib } = useAppStore();
+  const mentorId = session?.user.id ?? "";
   const userMap = useMemo(
     () => new Map(db.users.map((u) => [u.id, u])),
     [db.users]
@@ -28,7 +26,7 @@ export default function MentorReviewsPage() {
           Koreksi & GPS
         </h1>
         <p className="mt-1 text-[14px] text-text-secondary">
-          Peserta bimbingan &nbsp;/&nbsp; {formatHariTanggal(APP_CONFIG.SIMULATION_TODAY_WIB)}
+          Peserta bimbingan &nbsp;/&nbsp; {formatHariTanggal(todayWib)}
         </p>
       </div>
 

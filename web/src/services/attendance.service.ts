@@ -1,4 +1,6 @@
+import { isWorkDay } from "@/lib/attendance-rules";
 import type {
+  AttendanceDay,
   AttendanceFilter,
   AttendanceRowDTO,
   DatabaseState,
@@ -20,7 +22,8 @@ export interface DashboardKpiSummary {
 
 /**
  * Menggabungkan attendanceDays dengan entitas relasional untuk satu cakupan.
- * Admin: seluruh unit. Mentor: hanya peserta bimbingan aktif (FR-21).
+ * Menyintesis baris "belum_tercatat" / "tidak_terjadwal" bagi peserta dengan penempatan
+ * aktif di tanggal filter yang belum memiliki catatan presensi hari itu.
  */
 export function queryAttendanceRows(
   db: DatabaseState,
@@ -33,22 +36,96 @@ export function queryAttendanceRows(
   const ipMap = new Map(db.internships.map((i) => [i.id, i]));
   const logMap = new Map(db.dailyLogs.map((l) => [l.attendanceDayId, l]));
 
+  const existingByIp = new Map<string, AttendanceDay>();
+  for (const day of db.attendanceDays) {
+    if (day.date === filter.date) {
+      existingByIp.set(day.internshipId, day);
+    }
+  }
+
   let rows: AttendanceRowDTO[] = [];
 
-  for (const day of db.attendanceDays) {
-    if (day.date !== filter.date) continue;
-    const internship = ipMap.get(day.internshipId);
-    const intern = userMap.get(day.internId);
-    if (!internship || !intern || !internship.isActive) continue;
-
+  for (const internship of db.internships) {
+    if (!internship.isActive) continue;
+    if (filter.date < internship.startDate || filter.date > internship.endDate) {
+      continue;
+    }
     if (scope.role === "mentor" && internship.mentorId !== scope.mentorId) {
       continue;
     }
 
+    const intern = userMap.get(internship.internId);
     const mentor = userMap.get(internship.mentorId);
     const unit = unitMap.get(internship.unitId);
-    const location = locMap.get(day.locationId) ?? locMap.get(internship.baseLocationId);
-    if (!mentor || !unit || !location) continue;
+    if (!intern || !mentor || !unit) continue;
+
+    let day = existingByIp.get(internship.id);
+    if (!day) {
+      const assignment = db.fieldAssignments.find(
+        (fa) =>
+          fa.internshipId === internship.id &&
+          fa.startDate <= filter.date &&
+          fa.endDate >= filter.date
+      );
+      const schedule =
+        db.schedules.find((s) => s.unitId === internship.unitId) ?? db.schedules[0];
+      const workCheck = schedule
+        ? isWorkDay(filter.date, schedule, db.holidays.filter((h) => !h.unitId || h.unitId === internship.unitId))
+        : { isWorkDay: true };
+
+      const approvedLeave = db.leaveRequests.find(
+        (l) =>
+          l.internshipId === internship.id &&
+          l.startDate <= filter.date &&
+          l.endDate >= filter.date &&
+          l.status === "approved"
+      );
+      const pendingLeave = db.leaveRequests.find(
+        (l) =>
+          l.internshipId === internship.id &&
+          l.startDate <= filter.date &&
+          l.endDate >= filter.date &&
+          l.status === "pending"
+      );
+
+      let status: AttendanceDay["dailyStatus"] = workCheck.isWorkDay
+        ? "belum_tercatat"
+        : "tidak_terjadwal";
+      if (workCheck.isWorkDay && pendingLeave) {
+        status = "menunggu_tinjauan";
+      } else if (workCheck.isWorkDay && approvedLeave) {
+        status = approvedLeave.leaveType === "sakit" ? "sakit_disetujui" : "izin_disetujui";
+      }
+
+      day = {
+        id: `virtual-${internship.id}-${filter.date}`,
+        internshipId: internship.id,
+        internId: intern.id,
+        date: filter.date,
+        locationId: assignment?.locationId ?? internship.baseLocationId,
+        effectiveInTime: null,
+        effectiveOutTime: null,
+        isCorrected: false,
+        lateMinutes: 0,
+        dailyStatus: status,
+        hasJournal: false,
+        leaveStatus: approvedLeave?.leaveType ?? pendingLeave?.leaveType ?? null,
+        leaveRequestStatus: approvedLeave?.status ?? pendingLeave?.status ?? null,
+      };
+    }
+
+    const location =
+      locMap.get(day.locationId) ??
+      locMap.get(internship.baseLocationId) ?? {
+        id: internship.baseLocationId,
+        name: "Lokasi tugas",
+        region: unit.name,
+        lat: -2.12914,
+        lng: 106.11377,
+        radiusMeters: 100,
+        isActive: true,
+        unitId: unit.id,
+      };
 
     const openReview = db.reviewRequests.find(
       (r) => r.attendanceDayId === day.id && r.status === "pending"
@@ -74,7 +151,35 @@ export function queryAttendanceRows(
     });
   }
 
-  // Terapkan filter
+  // Pastikan attendanceDays yang mungkin di luar rentang aktif tetap muncul bila explicit tercatat
+  for (const day of db.attendanceDays) {
+    if (day.date !== filter.date) continue;
+    if (rows.some((r) => r.day.id === day.id || r.day.internshipId === day.internshipId)) {
+      continue;
+    }
+    const internship = ipMap.get(day.internshipId);
+    const intern = userMap.get(day.internId);
+    if (!internship || !intern) continue;
+    if (scope.role === "mentor" && internship.mentorId !== scope.mentorId) continue;
+    const mentor = userMap.get(internship.mentorId);
+    const unit = unitMap.get(internship.unitId);
+    const location = locMap.get(day.locationId) ?? locMap.get(internship.baseLocationId);
+    if (!mentor || !unit || !location) continue;
+    rows.push({
+      day,
+      intern,
+      unit,
+      mentor,
+      location,
+      internship,
+      journal: logMap.get(day.id),
+      openReview: db.reviewRequests.find((r) => r.attendanceDayId === day.id && r.status === "pending"),
+      openLeave: db.leaveRequests.find(
+        (l) => l.internId === intern.id && l.startDate <= day.date && l.endDate >= day.date && l.status === "pending"
+      ),
+    });
+  }
+
   if (filter.unitId && filter.unitId !== "all") {
     rows = rows.filter((r) => r.unit.id === filter.unitId);
   }
@@ -99,7 +204,11 @@ export function queryAttendanceRows(
         case "hadir":
           return r.day.effectiveInTime !== null;
         case "izin_sakit":
-          return Boolean(r.day.leaveStatus);
+          return (
+            r.day.dailyStatus === "izin_disetujui" ||
+            r.day.dailyStatus === "sakit_disetujui" ||
+            Boolean(r.day.leaveStatus)
+          );
         case "terlambat":
           return r.day.lateMinutes > 0;
         default:
@@ -108,9 +217,10 @@ export function queryAttendanceRows(
     });
   }
 
-  // Urutkan agar peserta dengan kode MG terbesar (MG-026, MG-025...) tampil lebih dulu seperti di Figma
   rows.sort((a, b) =>
-    (b.intern.internCode ?? "").localeCompare(a.intern.internCode ?? "")
+    (a.intern.internCode ?? a.intern.fullName).localeCompare(
+      b.intern.internCode ?? b.intern.fullName
+    )
   );
 
   return rows;
@@ -155,7 +265,13 @@ export function computeKpiSummary(
       lateCount++;
       totalLateMinutes += r.day.lateMinutes;
     }
-    if (r.day.leaveStatus) leaveOrSickCount++;
+    if (
+      r.day.dailyStatus === "izin_disetujui" ||
+      r.day.dailyStatus === "sakit_disetujui" ||
+      r.day.leaveStatus
+    ) {
+      leaveOrSickCount++;
+    }
     if (r.day.dailyStatus === "menunggu_tinjauan" && !r.day.leaveStatus) {
       reviewCount++;
     }
@@ -179,4 +295,3 @@ export function computeKpiSummary(
     journalSubmittedCount,
   };
 }
-

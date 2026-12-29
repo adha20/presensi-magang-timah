@@ -10,9 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import type { AttendanceRowDTO } from "@/types/domain";
+import type { AttendanceFilter, AttendanceRowDTO } from "@/types/domain";
 import { formatTanggalPanjang } from "@/lib/utils";
-import { generateAttendanceXlsx } from "@/services/export.service";
 import { useAppStore } from "@/components/providers/app-store-provider";
 
 interface ExportExcelModalProps {
@@ -22,6 +21,7 @@ interface ExportExcelModalProps {
   scopeLabel: string;
   rows: AttendanceRowDTO[];
   filenamePrefix: string;
+  filter?: Partial<AttendanceFilter>;
 }
 
 export function ExportExcelModal({
@@ -31,21 +31,41 @@ export function ExportExcelModal({
   scopeLabel,
   rows,
   filenamePrefix,
+  filter,
 }: ExportExcelModalProps) {
-  const { recordAuditExport } = useAppStore();
+  const { downloadAttendanceXlsx } = useAppStore();
   const [doneFile, setDoneFile] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const handleClose = (nextOpen: boolean) => {
     if (!nextOpen) {
-      setTimeout(() => setDoneFile(null), 150);
+      setTimeout(() => {
+        setDoneFile(null);
+        setErrorMsg(null);
+      }, 150);
     }
     onOpenChange(nextOpen);
   };
 
-  const handleExport = () => {
-    const result = generateAttendanceXlsx(rows, `${filenamePrefix}-${date}`);
-    recordAuditExport(`Rekap ${formatTanggalPanjang(date)}`, result.rowCount);
-    setDoneFile(result.filename);
+  const handleExport = async () => {
+    setSubmitting(true);
+    setErrorMsg(null);
+    const res = await downloadAttendanceXlsx({
+      dateFrom: date,
+      dateTo: date,
+      unitId: filter?.unitId,
+      mentorId: filter?.mentorId,
+      locationId: filter?.locationId,
+      status: filter?.status,
+      filename: `${filenamePrefix}-${date}.xlsx`,
+    });
+    setSubmitting(false);
+    if (!res.ok) {
+      setErrorMsg(res.message);
+      return;
+    }
+    setDoneFile(res.data?.filename ?? `${filenamePrefix}-${date}.xlsx`);
   };
 
   return (
@@ -113,16 +133,22 @@ export function ExportExcelModal({
               </div>
             </div>
 
+            {errorMsg && (
+              <p className="mx-6 mb-2 rounded-[8px] bg-status-danger-bg px-3.5 py-2.5 text-[13px] font-medium text-[#c93b2f]">
+                {errorMsg}
+              </p>
+            )}
+
             <DialogFooter>
-              <Button variant="outline" onClick={() => handleClose(false)}>
+              <Button variant="outline" onClick={() => handleClose(false)} disabled={submitting}>
                 Batal
               </Button>
               <Button
-                disabled={rows.length === 0}
+                disabled={rows.length === 0 || submitting}
                 onClick={handleExport}
               >
                 <Download className="h-4 w-4" />
-                Unduh Excel
+                {submitting ? "Mengunduh..." : "Unduh Excel"}
               </Button>
             </DialogFooter>
           </>

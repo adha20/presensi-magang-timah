@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Calendar,
@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
-import { APP_CONFIG } from "@/lib/config";
 import {
   formatRentangPeriode,
   formatRentangPeriodePanjang,
@@ -42,7 +41,7 @@ import {
 } from "@/components/ui/select";
 
 export default function AdminAccountsPage() {
-  const { db, inviteMentor, updateInternshipPeriod } = useAppStore();
+  const { db, todayWib, inviteMentor, updateInternshipPeriod } = useAppStore();
   const [tab, setTab] = useState<"intern" | "mentor">("intern");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -54,15 +53,24 @@ export default function AdminAccountsPage() {
   const [editPeriodId, setEditPeriodId] = useState<string | null>(null);
 
   // Invite mentor state
-  const [mentorName, setMentorName] = useState("Rizki Saputra");
-  const [mentorEmail, setMentorEmail] = useState("rizki.baru@timah.example");
-  const [mentorUnit, setMentorUnit] = useState(db.units[0]?.id ?? "unit-non-erp");
+  const [mentorName, setMentorName] = useState("");
+  const [mentorEmail, setMentorEmail] = useState("");
+  const [mentorPassword, setMentorPassword] = useState("");
+  const [mentorUnit, setMentorUnit] = useState(db.units[0]?.id ?? "");
+  const [submittingInvite, setSubmittingInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
   // Edit period state
   const [editStart, setEditStart] = useState("");
   const [editEnd, setEditEnd] = useState("");
+  const [submittingPeriod, setSubmittingPeriod] = useState(false);
   const [periodError, setPeriodError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!mentorUnit && db.units[0]?.id) {
+      setMentorUnit(db.units[0].id);
+    }
+  }, [db.units, mentorUnit]);
 
   const interns = useMemo(() => {
     const unitMap = new Map(db.units.map((u) => [u.id, u]));
@@ -76,8 +84,7 @@ export default function AdminAccountsPage() {
         const mentor = ip ? userMap.get(ip.mentorId) : undefined;
         const unit = unitMap.get(u.unitId);
         const todayAtt = db.attendanceDays.find(
-          (d) =>
-            d.internId === u.id && d.date === APP_CONFIG.SIMULATION_TODAY_WIB
+          (d) => d.internId === u.id && d.date === todayWib
         );
         const todayLoc = locMap.get(
           todayAtt?.locationId ?? ip?.baseLocationId ?? ""
@@ -132,10 +139,12 @@ export default function AdminAccountsPage() {
     setPeriodError(null);
   };
 
-  const handleSavePeriod = (e: React.FormEvent) => {
+  const handleSavePeriod = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editPeriodId) return;
-    const res = updateInternshipPeriod(editPeriodId, editStart, editEnd);
+    setSubmittingPeriod(true);
+    const res = await updateInternshipPeriod(editPeriodId, editStart, editEnd);
+    setSubmittingPeriod(false);
     if (!res.ok) {
       setPeriodError(res.message);
       return;
@@ -144,22 +153,26 @@ export default function AdminAccountsPage() {
     setEditPeriodId(null);
   };
 
-  const handleInviteMentor = (e: React.FormEvent) => {
+  const handleInviteMentor = async (e: React.FormEvent) => {
     e.preventDefault();
     setInviteError(null);
-    const res = inviteMentor({
+    setSubmittingInvite(true);
+    const res = await inviteMentor({
       fullName: mentorName,
       email: mentorEmail,
+      password: mentorPassword,
       unitId: mentorUnit,
     });
+    setSubmittingInvite(false);
     if (!res.ok) {
       setInviteError(res.message);
       return;
     }
-    toast.success("Undangan mentor berhasil dikirim.");
+    toast.success("Akun mentor berhasil dibuat.");
     setInviteOpen(false);
     setMentorName("");
     setMentorEmail("");
+    setMentorPassword("");
   };
 
   return (
@@ -560,11 +573,14 @@ export default function AdminAccountsPage() {
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={submittingPeriod}
                   onClick={() => setEditPeriodId(null)}
                 >
                   Batal
                 </Button>
-                <Button type="submit">Simpan perubahan</Button>
+                <Button type="submit" disabled={submittingPeriod}>
+                  {submittingPeriod ? "Menyimpan..." : "Simpan perubahan"}
+                </Button>
               </DialogFooter>
             </form>
           )}
@@ -603,6 +619,18 @@ export default function AdminAccountsPage() {
                   required
                 />
               </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="im-password">Kata sandi awal</Label>
+                <Input
+                  id="im-password"
+                  type="password"
+                  minLength={8}
+                  value={mentorPassword}
+                  onChange={(e) => setMentorPassword(e.target.value)}
+                  placeholder="Minimal 8 karakter"
+                  required
+                />
+              </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label>Unit kerja</Label>
@@ -634,11 +662,14 @@ export default function AdminAccountsPage() {
               <Button
                 type="button"
                 variant="outline"
+                disabled={submittingInvite}
                 onClick={() => setInviteOpen(false)}
               >
                 Batal
               </Button>
-              <Button type="submit">Kirim undangan</Button>
+              <Button type="submit" disabled={submittingInvite}>
+                {submittingInvite ? "Menyimpan..." : "Buat akun mentor"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

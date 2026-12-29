@@ -7,7 +7,9 @@ export const STATUS_FILTER_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "sudah_masuk", label: "Sudah masuk" },
   { value: "menunggu_tinjauan", label: "Ditinjau" },
   { value: "terlambat", label: "Terlambat" },
-  { value: "izin_sakit", label: "Izin / sakit" },
+  { value: "izin_disetujui", label: "Izin disetujui" },
+  { value: "sakit_disetujui", label: "Sakit disetujui" },
+  { value: "izin_sakit", label: "Semua izin / sakit" },
   { value: "perlu_perbaikan", label: "Perlu perbaikan" },
   { value: "belum_tercatat", label: "Belum tercatat" },
 ];
@@ -33,6 +35,18 @@ export const DAILY_STATUS_STYLES: Record<
     bg: "#EDF4FE",
     text: "#1654AC",
     dot: "#3976C5",
+  },
+  izin_disetujui: {
+    label: "Izin disetujui",
+    bg: "#E2F7F9",
+    text: "#087180",
+    dot: "#039AA7",
+  },
+  sakit_disetujui: {
+    label: "Sakit disetujui",
+    bg: "#E2F7F9",
+    text: "#087180",
+    dot: "#039AA7",
   },
   perlu_perbaikan: {
     label: "Perlu perbaikan",

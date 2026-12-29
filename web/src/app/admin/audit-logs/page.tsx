@@ -2,12 +2,11 @@
 
 import React from "react";
 import { useAppStore } from "@/components/providers/app-store-provider";
-import { APP_CONFIG } from "@/lib/config";
 import { formatHariTanggal } from "@/lib/utils";
 import { DotPillBadge } from "@/components/shared/status-badge";
 
 export default function AdminAuditLogsPage() {
-  const { db } = useAppStore();
+  const { db, todayWib } = useAppStore();
 
   return (
     <div className="space-y-6">
@@ -26,7 +25,7 @@ export default function AdminAuditLogsPage() {
             Aktivitas terbaru
           </h2>
           <span className="text-[13px] font-medium text-text-secondary">
-            {formatHariTanggal(APP_CONFIG.SIMULATION_TODAY_WIB)}
+            {formatHariTanggal(todayWib)}
           </span>
         </div>
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -67,7 +67,7 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
   const [logoutOpen, setLogoutOpen] = useState(false);
 
   // Hitung badge dinamis untuk Mentor dari single source of truth
-  const mentorId = session?.user.id ?? "usr-mentor-arif";
+  const mentorId = session?.user.id ?? "";
   const pendingReviewCount = db.reviewRequests.filter(
     (r) => r.status === "pending" && r.mentorId === mentorId
   ).length;
@@ -159,26 +159,36 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
   const displayUser =
     session?.user.role === role
       ? session.user
-      : role === "admin"
-      ? db.users.find((u) => u.role === "admin")!
-      : db.users.find((u) => u.id === "usr-mentor-arif")!;
+      : null;
 
-  const userUnit = db.units.find((u) => u.id === displayUser.unitId);
+  const userUnit = displayUser ? db.units.find((u) => u.id === displayUser.unitId) : undefined;
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!session) {
+      router.replace("/login");
+    } else if (session.user.role !== role) {
+      router.replace(session.user.role === "admin" ? "/admin" : "/mentor");
+    }
+  }, [authReady, role, router, session]);
 
   const isNavActive = (item: NavItem) => {
     if (item.exact) return pathname === item.href;
     return pathname === item.href || pathname.startsWith(`${item.href}/`);
   };
 
-  const handleConfirmLogout = () => {
-    logout();
+  const handleConfirmLogout = async () => {
+    await logout();
     setLogoutOpen(false);
-    router.push("/login");
+    router.replace("/login");
   };
 
-  // Biarkan render mulus bahkan sebelum localStorage terbaca (menghindari flicker)
-  if (!authReady) {
-    return <div className="min-h-screen bg-app-bg" />;
+  if (!authReady || !session || session.user.role !== role) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-app-bg text-[14px] text-text-muted">
+        Memuat portal {role === "admin" ? "Admin" : "Mentor"}...
+      </div>
+    );
   }
 
   return (
@@ -284,20 +294,20 @@ export function AppShell({ role, breadcrumb, children }: AppShellProps) {
         <div className="relative z-10 border-t border-sidebar-divider px-4 py-4">
           <div className="flex items-center gap-3">
             <UserAvatar
-              name={displayUser.fullName}
-              seed={displayUser.id}
+              name={displayUser?.fullName ?? (role === "admin" ? "Admin" : "Mentor")}
+              seed={displayUser?.id ?? role}
               className="border border-white/15"
             />
             {sidebarOpen && (
               <>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-semibold text-white">
-                    {displayUser.fullName}
+                    {displayUser?.fullName ?? (role === "admin" ? "Admin" : "Mentor")}
                   </p>
                   <p className="truncate text-[11px] text-text-on-dark-muted">
                     {role === "admin"
                       ? "Admin"
-                      : `Mentor · ${userUnit?.name ?? "Non-ERP"}`}
+                      : `Mentor · ${userUnit?.name ?? "-"}`}
                   </p>
                 </div>
                 <button

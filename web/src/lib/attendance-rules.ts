@@ -136,6 +136,10 @@ export function getDailyStatusLabel(status: DailyStatus): string {
       return "Tidak terjadwal";
     case "menunggu_tinjauan":
       return "Ditinjau";
+    case "izin_disetujui":
+      return "Izin disetujui";
+    case "sakit_disetujui":
+      return "Sakit disetujui";
     case "lengkap":
       return "Lengkap";
     case "perlu_perbaikan":
