@@ -60,7 +60,7 @@ export default function MentorLeavesPage() {
                 <th className="px-4 py-3 font-medium">Lokasi tugas</th>
                 <th className="px-4 py-3 font-medium">Diajukan</th>
                 <th className="px-4 py-3 font-medium">Status</th>
-                <th className="w-28 px-4 py-3" />
+                <th className="w-14 px-4 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-border-default text-[14px]">
@@ -104,9 +104,9 @@ export default function MentorLeavesPage() {
                       <Link
                         href={`/mentor/leaves/${lv.id}`}
                         onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-brand-navy hover:text-action-blue"
+                        aria-label={lv.status === "pending" ? "Tinjau pengajuan" : "Lihat detail pengajuan"}
+                        className="inline-flex items-center justify-center p-1.5 text-action-blue hover:opacity-80"
                       >
-                        {lv.status === "pending" ? "Tinjau" : "Detail"}
                         <Eye className="h-4 w-4 text-action-blue" />
                       </Link>
                     </td>

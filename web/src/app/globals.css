@@ -110,3 +110,9 @@ input[type="time"]::-webkit-calendar-picker-indicator:hover {
   opacity: 1;
 }
 
+/* Sembunyikan ikon mata bawaan browser (Edge/Chromium) agar tidak dobel */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear {
+  display: none;
+}
+

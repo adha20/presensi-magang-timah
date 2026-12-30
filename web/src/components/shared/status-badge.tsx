@@ -41,7 +41,6 @@ export function DailyStatusBadge({
   status,
   leaveStatus,
   leaveRequestStatus,
-  isCorrected,
 }: {
   status: DailyStatus;
   leaveStatus?: LeaveType | null;
@@ -70,19 +69,7 @@ export function DailyStatusBadge({
   }
 
   const s = DAILY_STATUS_STYLES[status];
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <DotPillBadge label={s.label} bg={s.bg} text={s.text} dot={s.dot} />
-      {isCorrected && (
-        <span
-          className="rounded-[5px] bg-highlight px-1.5 py-0.5 text-[10px] font-semibold text-action-blue"
-          title="Jam efektif diperbarui melalui koreksi yang disetujui"
-        >
-          [Koreksi]
-        </span>
-      )}
-    </span>
-  );
+  return <DotPillBadge label={s.label} bg={s.bg} text={s.text} dot={s.dot} />;
 }
 
 export function RequestStatusBadge({ status }: { status: RequestStatus }) {

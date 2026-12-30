@@ -243,6 +243,198 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     await hydrateFromServer();
   }, [hydrateFromServer]);
 
+  /** Refresh ringan hanya untuk daftar pengguna & penempatan (tanpa menarik 500 baris presensi). */
+  const refreshDirectory = useCallback(async () => {
+    try {
+      const [usersRes, internshipsRes] = await Promise.all([
+        apiRequest<{
+          items: Array<{
+            id: string;
+            full_name: string;
+            email: string;
+            role: "intern" | "mentor" | "admin";
+            unit_id: string | null;
+            intern_code: string | null;
+            is_active: boolean;
+          }>;
+        }>("/api/v1/admin/users"),
+        apiRequest<{
+          items: Array<{
+            id: string;
+            intern_id: string;
+            mentor_id: string;
+            unit_id: string;
+            base_location_id: string;
+            start_date: string;
+            end_date: string;
+          }>;
+        }>("/api/v1/admin/internships"),
+      ]);
+
+      setDb((prev) => {
+        const defaultUnitId = prev.units[0]?.id ?? "";
+        const nextInternships = internshipsRes.items.map((i) => ({
+          id: i.id,
+          internId: i.intern_id,
+          mentorId: i.mentor_id,
+          unitId: i.unit_id,
+          baseLocationId: i.base_location_id,
+          startDate: i.start_date,
+          endDate: i.end_date,
+          isActive: true,
+        }));
+        const nextUsers: UserProfile[] = usersRes.items.map((row) => ({
+          id: row.id,
+          fullName: row.full_name,
+          email: row.email,
+          role: row.role,
+          unitId: row.unit_id ?? defaultUnitId,
+          internCode: row.intern_code ?? undefined,
+          isActive: row.is_active,
+          accessStatus:
+            prev.users.find((u) => u.id === row.id)?.accessStatus ?? "aktif",
+        }));
+        return {
+          ...prev,
+          users: nextUsers,
+          internships: nextInternships,
+        };
+      });
+    } catch {
+      // Fallback ke refresh penuh hanya jika refresh ringan gagal
+      await hydrateFromServer();
+    }
+  }, [hydrateFromServer]);
+
+  /** Refresh ringan hanya untuk daftar tugas lapangan. */
+  const refreshAssignments = useCallback(async () => {
+    try {
+      const assignmentsRes = await apiRequest<{
+        items: Array<{
+          id: string;
+          internship_id: string;
+          location_id: string;
+          start_date: string;
+          end_date: string;
+        }>;
+      }>("/api/v1/admin/assignments");
+
+      setDb((prev) => {
+        const ipMap = new Map(prev.internships.map((i) => [i.id, i]));
+        const nextAssignments = assignmentsRes.items
+          .map((a) => {
+            const ip = ipMap.get(a.internship_id);
+            if (!ip) return null;
+            return {
+              id: a.id,
+              internshipId: a.internship_id,
+              internId: ip.internId,
+              locationId: a.location_id,
+              startDate: a.start_date,
+              endDate: a.end_date,
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x));
+        return { ...prev, fieldAssignments: nextAssignments };
+      });
+    } catch {
+      await hydrateFromServer();
+    }
+  }, [hydrateFromServer]);
+
+  /** Refresh ringan hanya untuk daftar lokasi & radius. */
+  const refreshLocations = useCallback(async () => {
+    try {
+      const locationsRes = await apiRequest<{
+        items: Array<{
+          id: string;
+          unit_id: string;
+          name: string;
+          latitude: number;
+          longitude: number;
+          radius_meters: number;
+          is_active: boolean;
+        }>;
+      }>("/api/v1/admin/locations");
+
+      setDb((prev) => {
+        const unitNameMap = new Map(prev.units.map((u) => [u.id, u.name]));
+        const prevRegionMap = new Map(prev.locations.map((l) => [l.id, l.region]));
+        const nextLocations: LocationItem[] = locationsRes.items.map((l) => ({
+          id: l.id,
+          name: l.name,
+          region: prevRegionMap.get(l.id) ?? unitNameMap.get(l.unit_id) ?? "Pangkalpinang",
+          lat: l.latitude,
+          lng: l.longitude,
+          radiusMeters: l.radius_meters,
+          isActive: l.is_active,
+          unitId: l.unit_id,
+        }));
+        return { ...prev, locations: nextLocations };
+      });
+    } catch {
+      await hydrateFromServer();
+    }
+  }, [hydrateFromServer]);
+
+  /** Refresh ringan hanya untuk jadwal kerja & hari libur. */
+  const refreshSchedulesAndHolidays = useCallback(async () => {
+    try {
+      const [schedulesRes, holidaysRes] = await Promise.all([
+        apiRequest<{
+          items: Array<{
+            unit_id: string;
+            day_of_week: number;
+            is_working_day: boolean;
+            check_in_time: string;
+            check_out_time: string;
+            late_tolerance_minutes: number;
+          }>;
+        }>("/api/v1/admin/schedules"),
+        apiRequest<{
+          items: Array<{ id: string; unit_id: string; holiday_date: string; description: string }>;
+        }>("/api/v1/admin/holidays"),
+      ]);
+
+      setDb((prev) => {
+        const nextHolidays: HolidayItem[] = holidaysRes.items.map((h) => ({
+          id: h.id,
+          date: h.holiday_date,
+          name: h.description,
+          unitId: h.unit_id,
+        }));
+        const scheduleByUnit = new Map<string, typeof schedulesRes.items>();
+        for (const s of schedulesRes.items) {
+          const arr = scheduleByUnit.get(s.unit_id) ?? [];
+          arr.push(s);
+          scheduleByUnit.set(s.unit_id, arr);
+        }
+        const nextSchedules: WorkSchedule[] = prev.units.map((u) => {
+          const unitRows = scheduleByUnit.get(u.id) ?? [];
+          const working = unitRows.filter((r) => r.is_working_day);
+          const ref = working[0] ?? unitRows[0];
+          return {
+            unitId: u.id,
+            workDays:
+              working.length > 0
+                ? working.map((r) => r.day_of_week).sort((a, b) => a - b)
+                : [1, 2, 3, 4, 5],
+            checkInTime: (ref?.check_in_time ?? "08:00:00").slice(0, 5),
+            checkOutTime: (ref?.check_out_time ?? "17:00:00").slice(0, 5),
+            toleranceMinutes: ref?.late_tolerance_minutes ?? 10,
+          };
+        });
+        return {
+          ...prev,
+          schedules: nextSchedules,
+          holidays: nextHolidays,
+        };
+      });
+    } catch {
+      await hydrateFromServer();
+    }
+  }, [hydrateFromServer]);
+
   const login = useCallback(
     async (email: string, password: string): Promise<ActionResult<SessionState>> => {
       const authRes = await signInWithSupabase(email, password);
@@ -353,7 +545,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               },
             });
           }
-          await hydrateFromServer();
+          await refreshDirectory();
           return {
             ok: true,
             data: { internId: created.user.id },
@@ -363,7 +555,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           return toErrorResult(err);
         }
       }),
-    [hydrateFromServer, runMutation]
+    [refreshDirectory, runMutation]
   );
 
   const updateIntern = useCallback(
@@ -390,7 +582,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                 : {}),
             },
           });
-          await hydrateFromServer();
+          await refreshDirectory();
           return {
             ok: true,
             message:
@@ -402,7 +594,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           return toErrorResult(err);
         }
       }),
-    [hydrateFromServer, runMutation]
+    [refreshDirectory, runMutation]
   );
 
   const deleteIntern = useCallback(
@@ -412,13 +604,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           await apiRequest(`/api/v1/admin/users/${internId}`, {
             method: "DELETE",
           });
-          await hydrateFromServer();
+          await refreshDirectory();
           return { ok: true, message: "Akun peserta berhasil dihapus." };
         } catch (err) {
           return toErrorResult(err);
         }
       }),
-    [hydrateFromServer, runMutation]
+    [refreshDirectory, runMutation]
   );
 
   const inviteMentor = useCallback(
@@ -440,13 +632,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               unitId: payload.unitId,
             },
           });
-          await hydrateFromServer();
+          await refreshDirectory();
           return { ok: true, message: "Akun mentor berhasil dibuat." };
         } catch (err) {
           return toErrorResult(err);
         }
       }),
-    [hydrateFromServer, runMutation]
+    [refreshDirectory, runMutation]
   );
 
   const updateMentor = useCallback(
@@ -471,7 +663,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                 : {}),
             },
           });
-          await hydrateFromServer();
+          await refreshDirectory();
           return {
             ok: true,
             message:
@@ -483,7 +675,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           return toErrorResult(err);
         }
       }),
-    [hydrateFromServer, runMutation]
+    [refreshDirectory, runMutation]
   );
 
   const deleteMentor = useCallback(
@@ -493,13 +685,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           await apiRequest(`/api/v1/admin/users/${mentorId}`, {
             method: "DELETE",
           });
-          await hydrateFromServer();
+          await refreshDirectory();
           return { ok: true, message: "Akun mentor berhasil dihapus." };
         } catch (err) {
           return toErrorResult(err);
         }
       }),
-    [hydrateFromServer, runMutation]
+    [refreshDirectory, runMutation]
   );
 
   const updateInternshipPeriod = useCallback(
@@ -510,13 +702,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             method: "PATCH",
             body: { startDate, endDate },
           });
-          await hydrateFromServer();
+          await refreshDirectory();
           return { ok: true, message: "Periode magang berhasil diperbarui." };
         } catch (err) {
           return toErrorResult(err);
         }
       }),
-    [hydrateFromServer, runMutation]
+    [refreshDirectory, runMutation]
   );
 
   const updatePlacement = useCallback(
@@ -561,13 +753,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               },
             });
           }
-          await hydrateFromServer();
+          await refreshDirectory();
           return { ok: true, message: "Data penempatan peserta tersimpan." };
         } catch (err) {
           return toErrorResult(err);
         }
       }),
-    [db.internships, hydrateFromServer, runMutation]
+    [db.internships, refreshDirectory, runMutation]
   );
 
   const checkFieldConflict = useCallback(
@@ -612,14 +804,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               endDate: payload.endDate,
             },
           });
-          await hydrateFromServer();
+          await refreshAssignments();
           return { ok: true, message: "Penugasan lapangan berhasil disimpan." };
         } catch (err) {
           return toErrorResult(err);
         }
       });
     },
-    [db.internships, hydrateFromServer, runMutation]
+    [db.internships, refreshAssignments, runMutation]
   );
 
   const transferMentor = useCallback(
@@ -653,7 +845,20 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               },
             }
           );
-          await hydrateFromServer();
+          await refreshDirectory();
+          setDb((prev) => ({
+            ...prev,
+            reviewRequests: prev.reviewRequests.map((r) =>
+              r.internId === payload.internId && r.status === "pending"
+                ? { ...r, mentorId: payload.newMentorId }
+                : r
+            ),
+            leaveRequests: prev.leaveRequests.map((l) =>
+              l.internId === payload.internId && l.status === "pending"
+                ? { ...l, mentorId: payload.newMentorId }
+                : l
+            ),
+          }));
           return {
             ok: true,
             data: { movedCases: res.movedCases ?? 0 },
@@ -664,7 +869,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         }
       });
     },
-    [db.internships, hydrateFromServer, runMutation]
+    [db.internships, refreshDirectory, runMutation]
   );
 
   const saveLocation = useCallback(
@@ -695,7 +900,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
                 isActive: payload.isActive,
               },
             });
-            await hydrateFromServer();
+            await refreshLocations();
             return {
               ok: true,
               data: {
@@ -732,7 +937,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               isActive: payload.isActive,
             },
           });
-          await hydrateFromServer();
+          await refreshLocations();
           return {
             ok: true,
             data: {
@@ -751,7 +956,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           return toErrorResult(err);
         }
       }),
-    [db.units, hydrateFromServer, runMutation, session?.user.unitId]
+    [db.units, refreshLocations, runMutation, session?.user.unitId]
   );
 
   const deleteLocation = useCallback(
@@ -761,13 +966,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           await apiRequest(`/api/v1/admin/locations/${locationId}`, {
             method: "DELETE",
           });
-          await hydrateFromServer();
+          await refreshLocations();
           return { ok: true, message: "Lokasi berhasil dihapus." };
         } catch (err) {
           return toErrorResult(err);
         }
       }),
-    [hydrateFromServer, runMutation]
+    [refreshLocations, runMutation]
   );
 
   const updateSchedule = useCallback(
@@ -792,14 +997,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               items,
             },
           });
-          await hydrateFromServer();
+          await refreshSchedulesAndHolidays();
           return { ok: true, message: "Jadwal reguler berhasil diperbarui." };
         } catch (err) {
           return toErrorResult(err);
         }
       });
     },
-    [hydrateFromServer, runMutation]
+    [refreshSchedulesAndHolidays, runMutation]
   );
 
   const addHoliday = useCallback(
@@ -815,13 +1020,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
               description: payload.name,
             },
           });
-          await hydrateFromServer();
+          await refreshSchedulesAndHolidays();
           return { ok: true, message: "Hari libur berhasil ditambahkan." };
         } catch (err) {
           return toErrorResult(err);
         }
       }),
-    [db.units, hydrateFromServer, runMutation, session?.user.unitId]
+    [db.units, refreshSchedulesAndHolidays, runMutation, session?.user.unitId]
   );
 
   const deleteHoliday = useCallback(
@@ -831,13 +1036,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
           await apiRequest(`/api/v1/admin/holidays?id=${encodeURIComponent(holidayId)}&scope=all`, {
             method: "DELETE",
           });
-          await hydrateFromServer();
+          await refreshSchedulesAndHolidays();
           return { ok: true, message: "Hari libur dihapus." };
         } catch (err) {
           return toErrorResult(err);
         }
       }),
-    [hydrateFromServer, runMutation]
+    [refreshSchedulesAndHolidays, runMutation]
   );
 
   const getSignedEvidenceUrl = useCallback(

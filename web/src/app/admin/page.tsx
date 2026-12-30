@@ -8,7 +8,6 @@ import {
   ChevronDown,
   Clock,
   Download,
-  Eye,
   FileText,
   Plus,
   UserCheck,
@@ -80,13 +79,22 @@ export default function AdminOverviewPage() {
     { name: "Belum tercatat", value: kpi.unrecordedCount, color: "#DFE5EE" },
   ];
 
+  const activeInternsCount = useMemo(
+    () => db.users.filter((u) => u.role === "intern" && u.isActive).length,
+    [db.users]
+  );
+
   // Sesuaikan segmen agar tidak double-count peserta yg sedang hadir & ditinjau
   const hadirSah = Math.max(0, kpi.presentToday - kpi.reviewCount);
+  const belumTercatatTotal = Math.max(
+    0,
+    activeInternsCount - hadirSah - kpi.leaveOrSickCount - kpi.reviewCount
+  );
   const adjustedSegments = [
     { name: "Hadir", value: hadirSah, color: "#1B52A4" },
     { name: "Izin / sakit", value: kpi.leaveOrSickCount, color: "#039AA7" },
     { name: "Ditinjau", value: kpi.reviewCount, color: "#E49B29" },
-    { name: "Belum tercatat", value: kpi.unrecordedCount, color: "#DFE5EE" },
+    { name: "Belum tercatat", value: belumTercatatTotal, color: "#DFE5EE" },
   ];
 
   return (
@@ -118,7 +126,7 @@ export default function AdminOverviewPage() {
         items={[
           {
             label: "Peserta aktif",
-            value: kpi.totalScheduled,
+            value: activeInternsCount,
             icon: <Users className="h-[22px] w-[22px]" strokeWidth={1.6} />,
             iconBg: "#F0F5FF",
             iconColor: "#1B52A4",
@@ -187,7 +195,7 @@ export default function AdminOverviewPage() {
           </div>
           <div className="flex-1 flex items-center">
             <TodayStatusDonut
-              total={kpi.totalScheduled}
+              total={activeInternsCount}
               segments={adjustedSegments.length ? adjustedSegments : donutSegments}
             />
           </div>
@@ -217,7 +225,6 @@ export default function AdminOverviewPage() {
                 <th className="px-4 py-3 font-medium">Mentor</th>
                 <th className="px-4 py-3 font-medium">Periode magang</th>
                 <th className="px-4 py-3 font-medium">Status hari ini</th>
-                <th className="w-10 px-4 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-border-default text-[14px]">
@@ -252,13 +259,7 @@ export default function AdminOverviewPage() {
                       status={row.day.dailyStatus}
                       leaveStatus={row.day.leaveStatus}
                       leaveRequestStatus={row.day.leaveRequestStatus}
-                      isCorrected={row.day.isCorrected}
                     />
-                  </td>
-                  <td className="px-4 py-3.5 text-right text-text-subtle">
-                    <Link href="/admin/accounts" aria-label="Lihat detail">
-                      <Eye className="h-4 w-4 inline-block" />
-                    </Link>
                   </td>
                 </tr>
               ))}

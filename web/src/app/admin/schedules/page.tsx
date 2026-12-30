@@ -233,6 +233,17 @@ export default function AdminSchedulesPage() {
                   </p>
                 </div>
               </div>
+              <div className="rounded-[10px] border border-action-blue/15 bg-highlight px-4 py-3.5 flex items-start gap-2.5">
+                <Info className="h-4 w-4 text-action-blue mt-0.5 shrink-0" />
+                <div className="text-[13px] leading-[19px]">
+                  <p className="font-semibold text-brand-navy">
+                    Prioritas hari libur
+                  </p>
+                  <p className="text-text-secondary">
+                    Hari libur mengesampingkan jadwal reguler. Peserta tidak diminta mengisi presensi pada tanggal tersebut.
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -345,17 +356,6 @@ export default function AdminSchedulesPage() {
               ))}
             </ul>
           </div>
-        </div>
-      </div>
-
-      {/* Info banner */}
-      <div className="rounded-[12px] border border-border-default bg-white px-5 py-4 flex items-start gap-3">
-        <Info className="h-4 w-4 text-action-blue mt-0.5 shrink-0" />
-        <div className="text-[13px]">
-          <p className="font-semibold text-brand-navy">Prioritas hari libur</p>
-          <p className="text-text-secondary">
-            Hari libur mengesampingkan jadwal reguler. Peserta tidak diminta mengisi presensi pada tanggal tersebut.
-          </p>
         </div>
       </div>
 

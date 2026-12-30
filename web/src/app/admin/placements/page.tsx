@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, CalendarCheck, CheckCircle2, Loader2, MapPin } from "lucide-react";
 import { toast } from "sonner";
@@ -578,12 +579,27 @@ function PlacementsInner() {
               <p className="mt-1.5 text-[14px] leading-[21px] text-text-secondary">
                 {savedDialog.description}
               </p>
-              <Button
-                className="mt-6 min-w-[160px]"
-                onClick={() => setSavedDialog(null)}
-              >
-                Kembali ke penempatan
-              </Button>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <Button
+                  variant="outline"
+                  onClick={() => setSavedDialog(null)}
+                >
+                  Kembali ke penempatan
+                </Button>
+                <Button asChild onClick={() => setSavedDialog(null)}>
+                  <Link
+                    href={
+                      selectedInternId
+                        ? `/admin/face-enrollment?${new URLSearchParams({
+                            internId: selectedInternId,
+                          }).toString()}`
+                        : "/admin/face-enrollment"
+                    }
+                  >
+                    Daftar wajah
+                  </Link>
+                </Button>
+              </div>
             </div>
           )}
         </DialogContent>

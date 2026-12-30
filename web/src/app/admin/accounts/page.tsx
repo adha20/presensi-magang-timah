@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Calendar,
@@ -14,10 +14,11 @@ import {
   Search,
   Trash2,
   UserRoundPlus,
+  X,
 } from "lucide-react";
 import type { AccountAccessStatus, UserProfile } from "@/types/domain";
 import { useAppStore } from "@/components/providers/app-store-provider";
-import { APP_CONFIG } from "@/lib/config";
+import { apiRequest } from "@/lib/web-api-adapter";
 import {
   formatRentangPeriode,
   formatRentangPeriodePanjang,
@@ -46,6 +47,156 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+interface ApiUserRow {
+  id: string;
+  full_name: string;
+  email: string;
+  role: "intern" | "mentor" | "admin";
+  unit_id: string | null;
+  intern_code: string | null;
+  is_active: boolean;
+  unit?: { id: string; code: string; name: string } | null;
+  internship?: {
+    id: string;
+    intern_id: string;
+    mentor_id: string;
+    unit_id: string;
+    base_location_id: string;
+    start_date: string;
+    end_date: string;
+    mentor?: { id: string; full_name: string } | null;
+    unit?: { id: string; code: string; name: string } | null;
+    base_location?: { id: string; name: string } | null;
+  } | null;
+  mentee_count?: number;
+}
+
+interface UsersPageResponse {
+  items: ApiUserRow[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
+  counts: {
+    intern: number;
+    mentor: number;
+  };
+}
+
+interface InternListItem {
+  user: UserProfile;
+  internship: {
+    id: string;
+    startDate: string;
+    endDate: string;
+    mentorName: string;
+    unitName: string;
+    baseLocationName: string;
+  } | null;
+  unitName: string;
+}
+
+interface MentorListItem {
+  user: UserProfile;
+  unitName: string;
+  menteeCount: number;
+}
+
+function mapApiRowToIntern(
+  row: ApiUserRow,
+  accessStatusMap: Map<string, AccountAccessStatus>
+): InternListItem {
+  const unitName = row.unit?.name ?? row.internship?.unit?.name ?? "-";
+  return {
+    user: {
+      id: row.id,
+      fullName: row.full_name,
+      email: row.email,
+      role: row.role,
+      unitId: row.unit_id ?? "",
+      internCode: row.intern_code ?? undefined,
+      isActive: row.is_active,
+      accessStatus: accessStatusMap.get(row.id) ?? "aktif",
+    },
+    internship: row.internship
+      ? {
+          id: row.internship.id,
+          startDate: row.internship.start_date,
+          endDate: row.internship.end_date,
+          mentorName: row.internship.mentor?.full_name ?? "-",
+          unitName: row.internship.unit?.name ?? unitName,
+          baseLocationName: row.internship.base_location?.name ?? "-",
+        }
+      : null,
+    unitName,
+  };
+}
+
+function mapApiRowToMentor(row: ApiUserRow): MentorListItem {
+  return {
+    user: {
+      id: row.id,
+      fullName: row.full_name,
+      email: row.email,
+      role: row.role,
+      unitId: row.unit_id ?? "",
+      isActive: row.is_active,
+      accessStatus: "aktif",
+    },
+    unitName: row.unit?.name ?? "-",
+    menteeCount: row.mentee_count ?? 0,
+  };
+}
+
+function TableSkeletonRows({
+  rows,
+  mode,
+}: {
+  rows: number;
+  mode: "intern" | "mentor";
+}) {
+  return (
+    <>
+      {Array.from({ length: rows }).map((_, idx) => (
+        <tr key={`skel-${mode}-${idx}`} className="animate-pulse">
+          <td className="px-6 py-3.5">
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 shrink-0 rounded-full bg-surface-subtle" />
+              <div className="space-y-1.5">
+                <div className="h-3.5 w-32 rounded bg-surface-subtle" />
+                {mode === "intern" && (
+                  <div className="h-2.5 w-16 rounded bg-surface-subtle" />
+                )}
+              </div>
+            </div>
+          </td>
+          <td className="px-4 py-3.5">
+            <div className="h-3.5 w-24 rounded bg-surface-subtle" />
+          </td>
+          <td className="px-4 py-3.5">
+            <div className="h-3.5 w-28 rounded bg-surface-subtle" />
+          </td>
+          <td className="px-4 py-3.5">
+            <div
+              className={`h-3.5 rounded bg-surface-subtle ${
+                mode === "intern" ? "w-28" : "w-10"
+              }`}
+            />
+          </td>
+          <td className="px-4 py-3.5">
+            <div className="h-6 w-16 rounded-full bg-surface-subtle" />
+          </td>
+          <td className="px-4 py-3.5 text-right">
+            <div className="ml-auto h-4 w-16 rounded bg-surface-subtle" />
+          </td>
+        </tr>
+      ))}
+    </>
+  );
+}
+
 export default function AdminAccountsPage() {
   const {
     db,
@@ -58,13 +209,29 @@ export default function AdminAccountsPage() {
   } = useAppStore();
   const [tab, setTab] = useState<"intern" | "mentor">("intern");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [unitFilter, setUnitFilter] = useState("all");
+  const [mentorFilter, setMentorFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [page, setPage] = useState(1);
-  const pageSize = 7;
+  const pageSize = 10;
+
+  // Server-side pagination state & cache
+  const [pageData, setPageData] = useState<UsersPageResponse | null>(null);
+  const [tableLoading, setTableLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const pageCacheRef = useRef<Map<string, UsersPageResponse>>(new Map());
+  const activeReqIdRef = useRef(0);
 
   const [addInternOpen, setAddInternOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [detailInternId, setDetailInternId] = useState<string | null>(null);
-  const [editPeriodId, setEditPeriodId] = useState<string | null>(null);
+  const [detailIntern, setDetailIntern] = useState<InternListItem | null>(null);
+  const [editPeriodTarget, setEditPeriodTarget] = useState<{
+    internshipId: string;
+    intern: UserProfile;
+    startDate: string;
+    endDate: string;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
     name: string;
@@ -85,7 +252,7 @@ export default function AdminAccountsPage() {
   const [showMentorPassword, setShowMentorPassword] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if ((!mentorUnit || !db.units.some((u) => u.id === mentorUnit)) && db.units[0]) {
       setMentorUnit(db.units[0].id);
     }
@@ -114,60 +281,149 @@ export default function AdminAccountsPage() {
   const [savingAccount, setSavingAccount] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
 
-  const interns = useMemo(() => {
-    const unitMap = new Map(db.units.map((u) => [u.id, u]));
-    const userMap = new Map(db.users.map((u) => [u.id, u]));
-    const locMap = new Map(db.locations.map((l) => [l.id, l]));
+  // Debounce pencarian 300ms supaya tidak menembak Supabase per huruf
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-    let list = db.users
-      .filter((u) => u.role === "intern")
-      .map((u) => {
-        const ip = db.internships.find((i) => i.internId === u.id);
-        const mentor = ip ? userMap.get(ip.mentorId) : undefined;
-        const unit = unitMap.get(u.unitId);
-        const todayAtt = db.attendanceDays.find(
-          (d) =>
-            d.internId === u.id && d.date === APP_CONFIG.SIMULATION_TODAY_WIB
+  const loadUsersPage = useCallback(
+    async (
+      targetTab: "intern" | "mentor",
+      targetPage: number,
+      targetSearch: string,
+      targetUnit: string,
+      targetMentor: string,
+      targetStatus: string,
+      options?: { bypassCache?: boolean }
+    ) => {
+      const cacheKey = `${targetTab}|${targetPage}|${targetSearch.toLowerCase()}|${targetUnit}|${
+        targetTab === "intern" ? targetMentor : "all"
+      }|${targetStatus}`;
+      if (!options?.bypassCache) {
+        const cached = pageCacheRef.current.get(cacheKey);
+        if (cached) {
+          setPageData(cached);
+          setFetchError(null);
+          setTableLoading(false);
+          return;
+        }
+      }
+
+      const reqId = ++activeReqIdRef.current;
+      setTableLoading(true);
+      setFetchError(null);
+      try {
+        const sp = new URLSearchParams({
+          role: targetTab,
+          page: String(targetPage),
+          pageSize: String(pageSize),
+        });
+        if (targetSearch) sp.set("search", targetSearch);
+        if (targetUnit !== "all") sp.set("unitId", targetUnit);
+        if (targetTab === "intern" && targetMentor !== "all") {
+          sp.set("mentorId", targetMentor);
+        }
+        if (targetStatus !== "all") sp.set("status", targetStatus);
+
+        const res = await apiRequest<UsersPageResponse>(
+          `/api/v1/admin/users?${sp.toString()}`
         );
-        const todayLoc = locMap.get(
-          todayAtt?.locationId ?? ip?.baseLocationId ?? ""
+        if (reqId !== activeReqIdRef.current) return;
+        pageCacheRef.current.set(cacheKey, res);
+        setPageData(res);
+      } catch (err) {
+        if (reqId !== activeReqIdRef.current) return;
+        setFetchError(
+          (err as Error).message || "Gagal memuat daftar akun dari server."
         );
-        return { user: u, internship: ip, mentor, unit, todayLoc };
-      })
-      .sort((a, b) =>
-        (b.user.internCode ?? "").localeCompare(a.user.internCode ?? "")
-      );
+      } finally {
+        if (reqId === activeReqIdRef.current) {
+          setTableLoading(false);
+        }
+      }
+    },
+    [pageSize]
+  );
 
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      list = list.filter(
-        (item) =>
-          item.user.fullName.toLowerCase().includes(q) ||
-          (item.user.internCode?.toLowerCase().includes(q) ?? false) ||
-          (item.unit?.name.toLowerCase().includes(q) ?? false)
-      );
-    }
-    return list;
-  }, [db, search]);
+  useEffect(() => {
+    void loadUsersPage(
+      tab,
+      page,
+      debouncedSearch,
+      unitFilter,
+      mentorFilter,
+      statusFilter
+    );
+  }, [tab, page, debouncedSearch, unitFilter, mentorFilter, statusFilter, loadUsersPage]);
 
-  const mentors = useMemo(() => {
-    const unitMap = new Map(db.units.map((u) => [u.id, u]));
-    return db.users
-      .filter((u) => u.role === "mentor")
-      .map((u) => ({
-        user: u,
-        unit: unitMap.get(u.unitId),
-        menteeCount: db.internships.filter((i) => i.mentorId === u.id && i.isActive)
-          .length,
-      }));
-  }, [db]);
+  const invalidateAndReload = useCallback(
+    async (nextPage?: number) => {
+      pageCacheRef.current.clear();
+      const targetPage = nextPage ?? page;
+      if (targetPage !== page) {
+        setPage(targetPage);
+      } else {
+        await loadUsersPage(
+          tab,
+          targetPage,
+          debouncedSearch,
+          unitFilter,
+          mentorFilter,
+          statusFilter,
+          { bypassCache: true }
+        );
+      }
+    },
+    [debouncedSearch, loadUsersPage, mentorFilter, page, statusFilter, tab, unitFilter]
+  );
 
-  const pagedInterns = interns.slice((page - 1) * pageSize, page * pageSize);
-  const selectedDetail = interns.find((i) => i.user.id === detailInternId);
-  const selectedEditIp = db.internships.find((i) => i.id === editPeriodId);
-  const selectedEditIntern = selectedEditIp
-    ? db.users.find((u) => u.id === selectedEditIp.internId)
-    : undefined;
+  const mentorOptions = React.useMemo(
+    () =>
+      db.users
+        .filter((u) => u.role === "mentor")
+        .sort((a, b) => a.fullName.localeCompare(b.fullName)),
+    [db.users]
+  );
+
+  const hasActiveFilter =
+    unitFilter !== "all" ||
+    statusFilter !== "all" ||
+    (tab === "intern" && mentorFilter !== "all");
+
+  const resetFilters = () => {
+    setSearch("");
+    setDebouncedSearch("");
+    setUnitFilter("all");
+    setMentorFilter("all");
+    setStatusFilter("all");
+    setPage(1);
+  };
+
+  const accessStatusMap = React.useMemo(
+    () => new Map(db.users.map((u) => [u.id, u.accessStatus])),
+    [db.users]
+  );
+
+  const pagedInterns: InternListItem[] =
+    tab === "intern"
+      ? (pageData?.items ?? []).map((row) =>
+          mapApiRowToIntern(row, accessStatusMap)
+        )
+      : [];
+
+  const pagedMentors: MentorListItem[] =
+    tab === "mentor"
+      ? (pageData?.items ?? []).map((row) => mapApiRowToMentor(row))
+      : [];
+
+  const internCount =
+    pageData?.counts.intern ?? db.users.filter((u) => u.role === "intern").length;
+  const mentorCount =
+    pageData?.counts.mentor ?? db.users.filter((u) => u.role === "mentor").length;
+  const totalItems = pageData?.pagination.total ?? 0;
 
   const schedule = db.schedules[0];
   const readOnlyPreview =
@@ -175,8 +431,18 @@ export default function AdminAccountsPage() {
       ? getReadOnlyStartDate(editEnd, schedule, db.holidays)
       : null;
 
-  const openEditPeriod = (ipId: string, start: string, end: string) => {
-    setEditPeriodId(ipId);
+  const openEditPeriod = (
+    internshipId: string,
+    intern: UserProfile,
+    start: string,
+    end: string
+  ) => {
+    setEditPeriodTarget({
+      internshipId,
+      intern,
+      startDate: start,
+      endDate: end,
+    });
     setEditStart(start);
     setEditEnd(end);
     setPeriodError(null);
@@ -184,15 +450,20 @@ export default function AdminAccountsPage() {
 
   const handleSavePeriod = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editPeriodId) return;
+    if (!editPeriodTarget) return;
     setSavingPeriod(true);
     try {
-      const res = await updateInternshipPeriod(editPeriodId, editStart, editEnd);
+      const res = await updateInternshipPeriod(
+        editPeriodTarget.internshipId,
+        editStart,
+        editEnd
+      );
       if (!res.ok) {
         setPeriodError(res.message);
         return;
       }
-      setEditPeriodId(null);
+      setEditPeriodTarget(null);
+      await invalidateAndReload();
       setSuccessDialog({
         title: "Periode diperbarui",
         description: "Periode magang peserta berhasil diperbarui.",
@@ -223,6 +494,7 @@ export default function AdminAccountsPage() {
       setMentorEmail("");
       setMentorPassword("");
       setShowMentorPassword(false);
+      await invalidateAndReload(1);
       setSuccessDialog({
         title: "Akun mentor dibuat",
         description: `Akun mentor untuk ${createdMentorName} berhasil ditambahkan.`,
@@ -274,6 +546,7 @@ export default function AdminAccountsPage() {
         return;
       }
       setEditAccountTarget(null);
+      await invalidateAndReload();
       setSuccessDialog({
         title: "Akun diperbarui",
         description: res.message ?? "Data akun berhasil diperbarui.",
@@ -299,11 +572,9 @@ export default function AdminAccountsPage() {
       const removedName = deleteTarget.name;
       const removedRole = deleteTarget.role;
       setDeleteTarget(null);
-      if (removedRole === "intern") {
-        const remaining = interns.length - 1;
-        const maxPage = Math.max(1, Math.ceil(remaining / pageSize));
-        if (page > maxPage) setPage(maxPage);
-      }
+      const remaining = Math.max(0, totalItems - 1);
+      const maxPage = Math.max(1, Math.ceil(remaining / pageSize));
+      await invalidateAndReload(page > maxPage ? maxPage : page);
       setSuccessDialog({
         title: `Akun ${removedRole === "intern" ? "peserta" : "mentor"} dihapus`,
         description: `Akun ${removedName} berhasil dihapus dari daftar.`,
@@ -332,7 +603,7 @@ export default function AdminAccountsPage() {
         ) : (
           <Button onClick={() => setInviteOpen(true)}>
             <UserRoundPlus className="h-4 w-4" />
-            Undang mentor
+            Tambah mentor
           </Button>
         )}
       </div>
@@ -342,7 +613,9 @@ export default function AdminAccountsPage() {
         <button
           type="button"
           onClick={() => {
+            if (tab === "intern") return;
             setTab("intern");
+            setMentorFilter("all");
             setPage(1);
           }}
           className={`pb-3 text-[14px] font-semibold border-b-2 transition-colors cursor-pointer ${
@@ -351,35 +624,112 @@ export default function AdminAccountsPage() {
               : "border-transparent text-text-secondary hover:text-brand-navy"
           }`}
         >
-          Peserta ({db.users.filter((u) => u.role === "intern").length})
+          Peserta ({internCount})
         </button>
         <button
           type="button"
-          onClick={() => setTab("mentor")}
+          onClick={() => {
+            if (tab === "mentor") return;
+            setTab("mentor");
+            setMentorFilter("all");
+            setPage(1);
+          }}
           className={`pb-3 text-[14px] font-semibold border-b-2 transition-colors cursor-pointer ${
             tab === "mentor"
               ? "border-action-blue text-action-blue"
               : "border-transparent text-text-secondary hover:text-brand-navy"
           }`}
         >
-          Mentor ({mentors.length})
+          Mentor ({mentorCount})
         </button>
       </div>
 
       {tab === "intern" ? (
         <div className="rounded-[14px] border border-border-default bg-white overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-border-default">
-            <div className="relative w-full sm:w-[320px]">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-              <Input
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+              <div className="relative w-full sm:w-[260px]">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+                <Input
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Cari nama atau nomor peserta"
+                  className="h-[38px] pl-10"
+                />
+              </div>
+
+              <Select
+                value={unitFilter}
+                onValueChange={(val) => {
+                  setUnitFilter(val);
                   setPage(1);
                 }}
-                placeholder="Cari nama atau nomor peserta"
-                className="h-[40px] pl-10"
-              />
+              >
+                <SelectTrigger className="h-[38px] w-[170px] text-[13px]">
+                  <SelectValue placeholder="Semua unit" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Semua unit</SelectItem>
+                  {db.units.map((u) => (
+                    <SelectItem key={u.id} value={u.id}>
+                      {u.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={mentorFilter}
+                onValueChange={(val) => {
+                  setMentorFilter(val);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-[38px] w-[175px] text-[13px]">
+                  <SelectValue placeholder="Semua mentor" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Semua mentor</SelectItem>
+                  {mentorOptions.map((m) => (
+                    <SelectItem key={m.id} value={m.id}>
+                      {m.fullName}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={statusFilter}
+                onValueChange={(val) => {
+                  setStatusFilter(val);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-[38px] w-[140px] text-[13px]">
+                  <SelectValue placeholder="Semua status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Semua status</SelectItem>
+                  <SelectItem value="active">Aktif</SelectItem>
+                  <SelectItem value="inactive">Nonaktif</SelectItem>
+                </SelectContent>
+              </Select>
+
+              {hasActiveFilter && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-[38px] px-2.5 text-[13px] text-text-secondary"
+                  onClick={resetFilters}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Reset
+                </Button>
+              )}
             </div>
             <Button variant="outline" asChild>
               <Link href="/admin/placements">
@@ -402,101 +752,117 @@ export default function AdminAccountsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-default text-[14px]">
-                {pagedInterns.map(({ user, internship, mentor, unit }) => (
-                  <tr
-                    key={user.id}
-                    className="hover:bg-surface-subtle transition-colors"
-                  >
-                    <td className="px-6 py-3.5">
-                      <button
-                        type="button"
-                        onClick={() => setDetailInternId(user.id)}
-                        className="flex items-center gap-3 text-left cursor-pointer"
-                      >
-                        <UserAvatar name={user.fullName} seed={user.id} />
-                        <div>
-                          <p className="font-semibold text-text-primary leading-[19px]">
-                            {user.fullName}
-                          </p>
-                          <p className="text-[12px] text-text-muted">
-                            {user.internCode}
-                          </p>
-                        </div>
-                      </button>
-                    </td>
-                    <td className="px-4 py-3.5 text-text-primary">
-                      {unit?.name ?? "-"}
-                    </td>
-                    <td className="px-4 py-3.5 text-text-primary">
-                      {mentor?.fullName ?? "-"}
-                    </td>
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      {internship ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openEditPeriod(
-                              internship.id,
-                              internship.startDate,
-                              internship.endDate
-                            )
-                          }
-                          className="inline-flex items-center gap-1.5 text-text-primary hover:text-action-blue hover:underline cursor-pointer"
-                          title="Klik untuk ubah periode magang"
-                        >
-                          {formatRentangPeriode(
-                            internship.startDate,
-                            internship.endDate
-                          )}
-                        </button>
-                      ) : (
-                        "-"
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <AccessStatusBadge status={user.accessStatus} />
-                    </td>
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEditAccount(user)}
-                          className="p-1.5 rounded-[6px] text-text-subtle hover:bg-highlight hover:text-action-blue transition-colors cursor-pointer"
-                          aria-label={`Edit ${user.fullName}`}
-                          title="Edit akun peserta"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDeleteError(null);
-                            setDeleteTarget({
-                              id: user.id,
-                              name: user.fullName,
-                              role: "intern",
-                              codeOrEmail: user.internCode ?? user.email,
-                            });
-                          }}
-                          className="p-1.5 rounded-[6px] text-text-subtle hover:bg-status-danger-bg hover:text-[#c93b2f] transition-colors cursor-pointer"
-                          aria-label={`Hapus ${user.fullName}`}
-                          title="Hapus akun peserta"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDetailInternId(user.id)}
-                          className="p-1.5 text-text-subtle hover:text-brand-navy cursor-pointer"
-                          aria-label={`Detail ${user.fullName}`}
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      </div>
+                {tableLoading ? (
+                  <TableSkeletonRows rows={pageSize} mode="intern" />
+                ) : fetchError ? (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-6 py-12 text-center text-[14px] text-[#c93b2f]"
+                    >
+                      {fetchError}
                     </td>
                   </tr>
-                ))}
-                {pagedInterns.length === 0 && (
+                ) : pagedInterns.length > 0 ? (
+                  pagedInterns.map((item) => {
+                    const { user, internship, unitName } = item;
+                    return (
+                      <tr
+                        key={user.id}
+                        className="hover:bg-surface-subtle transition-colors"
+                      >
+                        <td className="px-6 py-3.5">
+                          <button
+                            type="button"
+                            onClick={() => setDetailIntern(item)}
+                            className="flex items-center gap-3 text-left cursor-pointer"
+                          >
+                            <UserAvatar name={user.fullName} seed={user.id} />
+                            <div>
+                              <p className="font-semibold text-text-primary leading-[19px]">
+                                {user.fullName}
+                              </p>
+                              <p className="text-[12px] text-text-muted">
+                                {user.internCode ?? "-"}
+                              </p>
+                            </div>
+                          </button>
+                        </td>
+                        <td className="px-4 py-3.5 text-text-primary">
+                          {unitName}
+                        </td>
+                        <td className="px-4 py-3.5 text-text-primary">
+                          {internship?.mentorName ?? "-"}
+                        </td>
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          {internship ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openEditPeriod(
+                                  internship.id,
+                                  user,
+                                  internship.startDate,
+                                  internship.endDate
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 text-text-primary hover:text-action-blue hover:underline cursor-pointer"
+                              title="Klik untuk ubah periode magang"
+                            >
+                              {formatRentangPeriode(
+                                internship.startDate,
+                                internship.endDate
+                              )}
+                            </button>
+                          ) : (
+                            "-"
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <AccessStatusBadge status={user.accessStatus} />
+                        </td>
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditAccount(user)}
+                              className="p-1.5 rounded-[6px] text-text-subtle hover:bg-highlight hover:text-action-blue transition-colors cursor-pointer"
+                              aria-label={`Edit ${user.fullName}`}
+                              title="Edit akun peserta"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteTarget({
+                                  id: user.id,
+                                  name: user.fullName,
+                                  role: "intern",
+                                  codeOrEmail: user.internCode ?? user.email,
+                                });
+                              }}
+                              className="p-1.5 rounded-[6px] text-text-subtle hover:bg-status-danger-bg hover:text-[#c93b2f] transition-colors cursor-pointer"
+                              aria-label={`Hapus ${user.fullName}`}
+                              title="Hapus akun peserta"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDetailIntern(item)}
+                              className="p-1.5 text-text-subtle hover:text-brand-navy cursor-pointer"
+                              aria-label={`Detail ${user.fullName}`}
+                            >
+                              <Eye className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
                   <tr>
                     <td
                       colSpan={6}
@@ -513,15 +879,78 @@ export default function AdminAccountsPage() {
           <DataPagination
             currentPage={page}
             pageSize={pageSize}
-            totalItems={interns.length}
+            totalItems={totalItems}
             itemLabel="peserta"
             onPageChange={setPage}
           />
         </div>
       ) : (
         <div className="rounded-[14px] border border-border-default bg-white overflow-hidden">
-          <div className="px-6 py-4 border-b border-border-default">
-            <h2 className="text-[17px] font-bold text-brand-navy">Mentor aktif</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-border-default">
+            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+              <div className="relative w-full sm:w-[260px]">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+                <Input
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Cari nama atau email mentor"
+                  className="h-[38px] pl-10"
+                />
+              </div>
+
+              <Select
+                value={unitFilter}
+                onValueChange={(val) => {
+                  setUnitFilter(val);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-[38px] w-[180px] text-[13px]">
+                  <SelectValue placeholder="Semua unit" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Semua unit</SelectItem>
+                  {db.units.map((u) => (
+                    <SelectItem key={u.id} value={u.id}>
+                      {u.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={statusFilter}
+                onValueChange={(val) => {
+                  setStatusFilter(val);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="h-[38px] w-[145px] text-[13px]">
+                  <SelectValue placeholder="Semua status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Semua status</SelectItem>
+                  <SelectItem value="active">Aktif</SelectItem>
+                  <SelectItem value="inactive">Nonaktif</SelectItem>
+                </SelectContent>
+              </Select>
+
+              {hasActiveFilter && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-[38px] px-2.5 text-[13px] text-text-secondary"
+                  onClick={resetFilters}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Reset
+                </Button>
+              )}
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
@@ -536,83 +965,105 @@ export default function AdminAccountsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-default text-[14px]">
-                {mentors.map(({ user, unit, menteeCount }) => (
-                  <tr
-                    key={user.id}
-                    className="hover:bg-surface-subtle transition-colors"
-                  >
-                    <td className="px-6 py-3.5">
-                      <div className="flex items-center gap-3">
-                        <UserAvatar name={user.fullName} seed={user.id} />
-                        <span className="font-semibold text-text-primary">
-                          {user.fullName}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 text-text-primary">
-                      {unit?.name ?? "-"}
-                    </td>
-                    <td className="px-4 py-3.5 text-text-secondary">
-                      {user.email}
-                    </td>
-                    <td className="px-4 py-3.5 font-semibold text-brand-navy tabular-nums">
-                      {menteeCount}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <AccessStatusBadge status={user.accessStatus} />
-                    </td>
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openEditAccount(user)}
-                          className="p-1.5 rounded-[6px] text-text-subtle hover:bg-highlight hover:text-action-blue transition-colors cursor-pointer"
-                          aria-label={`Edit ${user.fullName}`}
-                          title="Edit akun mentor"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDeleteError(null);
-                            setDeleteTarget({
-                              id: user.id,
-                              name: user.fullName,
-                              role: "mentor",
-                              codeOrEmail: user.email,
-                            });
-                          }}
-                          className="p-1.5 rounded-[6px] text-text-subtle hover:bg-status-danger-bg hover:text-[#c93b2f] transition-colors cursor-pointer"
-                          aria-label={`Hapus ${user.fullName}`}
-                          title="Hapus akun mentor"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
+                {tableLoading ? (
+                  <TableSkeletonRows rows={Math.min(pageSize, 5)} mode="mentor" />
+                ) : fetchError ? (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-6 py-12 text-center text-[14px] text-[#c93b2f]"
+                    >
+                      {fetchError}
                     </td>
                   </tr>
-                ))}
+                ) : pagedMentors.length > 0 ? (
+                  pagedMentors.map(({ user, unitName, menteeCount }) => (
+                    <tr
+                      key={user.id}
+                      className="hover:bg-surface-subtle transition-colors"
+                    >
+                      <td className="px-6 py-3.5">
+                        <div className="flex items-center gap-3">
+                          <UserAvatar name={user.fullName} seed={user.id} />
+                          <span className="font-semibold text-text-primary">
+                            {user.fullName}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 text-text-primary">
+                        {unitName}
+                      </td>
+                      <td className="px-4 py-3.5 text-text-secondary">
+                        {user.email}
+                      </td>
+                      <td className="px-4 py-3.5 font-semibold text-brand-navy tabular-nums">
+                        {menteeCount}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <AccessStatusBadge status={user.accessStatus} />
+                      </td>
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditAccount(user)}
+                            className="p-1.5 rounded-[6px] text-text-subtle hover:bg-highlight hover:text-action-blue transition-colors cursor-pointer"
+                            aria-label={`Edit ${user.fullName}`}
+                            title="Edit akun mentor"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget({
+                                id: user.id,
+                                name: user.fullName,
+                                role: "mentor",
+                                codeOrEmail: user.email,
+                              });
+                            }}
+                            className="p-1.5 rounded-[6px] text-text-subtle hover:bg-status-danger-bg hover:text-[#c93b2f] transition-colors cursor-pointer"
+                            aria-label={`Hapus ${user.fullName}`}
+                            title="Hapus akun mentor"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-6 py-12 text-center text-[14px] text-text-muted"
+                    >
+                      Belum ada mentor terdaftar.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
           <DataPagination
-            currentPage={1}
-            pageSize={20}
-            totalItems={mentors.length}
+            currentPage={page}
+            pageSize={pageSize}
+            totalItems={totalItems}
             itemLabel="mentor"
-            onPageChange={() => {}}
+            onPageChange={setPage}
           />
         </div>
       )}
 
       {/* Modal Detail Peserta */}
       <Dialog
-        open={Boolean(selectedDetail)}
-        onOpenChange={(v) => !v && setDetailInternId(null)}
+        open={Boolean(detailIntern)}
+        onOpenChange={(v) => !v && setDetailIntern(null)}
       >
         <DialogContent className="max-w-[520px]">
-          {selectedDetail && (
+          {detailIntern && (
             <>
               <DialogHeader>
                 <DialogTitle>Detail peserta</DialogTitle>
@@ -620,16 +1071,17 @@ export default function AdminAccountsPage() {
               <div className="px-6 py-5 space-y-5">
                 <div className="flex items-center gap-3.5">
                   <UserAvatar
-                    name={selectedDetail.user.fullName}
-                    seed={selectedDetail.user.id}
+                    name={detailIntern.user.fullName}
+                    seed={detailIntern.user.id}
                     size="lg"
                   />
                   <div>
                     <p className="text-[17px] font-bold text-brand-navy">
-                      {selectedDetail.user.fullName}
+                      {detailIntern.user.fullName}
                     </p>
                     <p className="text-[13px] text-text-muted">
-                      {selectedDetail.user.internCode} · {selectedDetail.user.email}
+                      {detailIntern.user.internCode ?? "-"} ·{" "}
+                      {detailIntern.user.email}
                     </p>
                   </div>
                 </div>
@@ -638,28 +1090,28 @@ export default function AdminAccountsPage() {
                   <div>
                     <p className="text-text-muted">Unit kerja</p>
                     <p className="mt-0.5 font-semibold text-brand-navy">
-                      {selectedDetail.unit?.name ?? "-"}
+                      {detailIntern.unitName}
                     </p>
                   </div>
                   <div>
                     <p className="text-text-muted">Mentor</p>
                     <p className="mt-0.5 font-semibold text-brand-navy">
-                      {selectedDetail.mentor?.fullName ?? "-"}
+                      {detailIntern.internship?.mentorName ?? "-"}
                     </p>
                   </div>
                   <div>
-                    <p className="text-text-muted">Lokasi hari ini</p>
+                    <p className="text-text-muted">Lokasi dasar</p>
                     <p className="mt-0.5 font-semibold text-brand-navy">
-                      {selectedDetail.todayLoc?.name ?? "-"}
+                      {detailIntern.internship?.baseLocationName ?? "-"}
                     </p>
                   </div>
                   <div>
                     <p className="text-text-muted">Masa magang</p>
                     <p className="mt-0.5 font-semibold text-brand-navy">
-                      {selectedDetail.internship
+                      {detailIntern.internship
                         ? formatRentangPeriodePanjang(
-                            selectedDetail.internship.startDate,
-                            selectedDetail.internship.endDate
+                            detailIntern.internship.startDate,
+                            detailIntern.internship.endDate
                           )
                         : "-"}
                     </p>
@@ -676,13 +1128,14 @@ export default function AdminAccountsPage() {
                 </div>
               </div>
               <DialogFooter className="justify-between">
-                {selectedDetail.internship ? (
+                {detailIntern.internship ? (
                   <Button
                     variant="outline"
                     onClick={() => {
-                      const ip = selectedDetail.internship!;
-                      setDetailInternId(null);
-                      openEditPeriod(ip.id, ip.startDate, ip.endDate);
+                      const ip = detailIntern.internship!;
+                      const u = detailIntern.user;
+                      setDetailIntern(null);
+                      openEditPeriod(ip.id, u, ip.startDate, ip.endDate);
                     }}
                   >
                     <Calendar className="h-4 w-4" />
@@ -691,7 +1144,7 @@ export default function AdminAccountsPage() {
                 ) : (
                   <div />
                 )}
-                <Button onClick={() => setDetailInternId(null)}>Tutup</Button>
+                <Button onClick={() => setDetailIntern(null)}>Tutup</Button>
               </DialogFooter>
             </>
           )}
@@ -700,32 +1153,30 @@ export default function AdminAccountsPage() {
 
       {/* Modal Edit Periode Magang */}
       <Dialog
-        open={Boolean(selectedEditIp)}
-        onOpenChange={(v) => !v && setEditPeriodId(null)}
+        open={Boolean(editPeriodTarget)}
+        onOpenChange={(v) => !v && setEditPeriodTarget(null)}
       >
         <DialogContent className="max-w-[500px]">
-          {selectedEditIp && (
+          {editPeriodTarget && (
             <form onSubmit={handleSavePeriod}>
               <DialogHeader>
                 <DialogTitle>Edit periode magang</DialogTitle>
               </DialogHeader>
               <div className="px-6 py-5 space-y-4">
-                {selectedEditIntern && (
-                  <div className="flex items-center gap-3 rounded-[10px] bg-surface-subtle p-3.5">
-                    <UserAvatar
-                      name={selectedEditIntern.fullName}
-                      seed={selectedEditIntern.id}
-                    />
-                    <div>
-                      <p className="font-semibold text-brand-navy text-[14px]">
-                        {selectedEditIntern.fullName}
-                      </p>
-                      <p className="text-[12px] text-text-muted">
-                        {selectedEditIntern.internCode}
-                      </p>
-                    </div>
+                <div className="flex items-center gap-3 rounded-[10px] bg-surface-subtle p-3.5">
+                  <UserAvatar
+                    name={editPeriodTarget.intern.fullName}
+                    seed={editPeriodTarget.intern.id}
+                  />
+                  <div>
+                    <p className="font-semibold text-brand-navy text-[14px]">
+                      {editPeriodTarget.intern.fullName}
+                    </p>
+                    <p className="text-[12px] text-text-muted">
+                      {editPeriodTarget.intern.internCode ?? "-"}
+                    </p>
                   </div>
-                )}
+                </div>
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-1.5">
@@ -771,7 +1222,7 @@ export default function AdminAccountsPage() {
                   type="button"
                   variant="outline"
                   disabled={savingPeriod}
-                  onClick={() => setEditPeriodId(null)}
+                  onClick={() => setEditPeriodTarget(null)}
                 >
                   Batal
                 </Button>
@@ -790,9 +1241,9 @@ export default function AdminAccountsPage() {
         <DialogContent className="max-w-[500px]">
           <form onSubmit={handleInviteMentor}>
             <DialogHeader>
-              <DialogTitle>Undang mentor</DialogTitle>
+              <DialogTitle>Tambah mentor</DialogTitle>
               <p className="text-[13px] text-text-secondary">
-                Mentor akan menerima undangan melalui email.
+                Mentor akan menerima informasi akun melalui email terdaftar.
               </p>
             </DialogHeader>
             <div className="px-6 py-5 space-y-4">
@@ -882,7 +1333,7 @@ export default function AdminAccountsPage() {
               </Button>
               <Button type="submit" disabled={invitingMentor}>
                 {invitingMentor && <Loader2 className="h-4 w-4 animate-spin" />}
-                {invitingMentor ? "Menyimpan..." : "Kirim undangan"}
+                {invitingMentor ? "Menyimpan..." : "Simpan mentor"}
               </Button>
             </DialogFooter>
           </form>
@@ -1122,8 +1573,13 @@ export default function AdminAccountsPage() {
         </DialogContent>
       </Dialog>
 
-      <AddInternModal open={addInternOpen} onOpenChange={setAddInternOpen} />
+      <AddInternModal
+        open={addInternOpen}
+        onOpenChange={setAddInternOpen}
+        onCreated={() => {
+          void invalidateAndReload(1);
+        }}
+      />
     </div>
   );
 }
-
