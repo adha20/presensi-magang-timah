@@ -278,7 +278,7 @@ async def verify_face(
             "livenessScore": liveness_score,
             "isLive": is_live,
             "thresholdUsed": FACE_MATCH_THRESHOLD,
-            "reason": f"Face++ /compare gagal ({compare_resp.status_code}).",
+            "reason": f"Face++ /compare gagal ({compare_resp.status_code}): {compare_resp.text[:250]}",
         }
 
     confidence = float(compare_resp.json().get("confidence", 0.0))

@@ -148,7 +148,7 @@ function resolveAccessStatus(
   return "hanya_baca";
 }
 
-function mapAuditActionLabel(action: string): string {
+export function mapAuditActionLabel(action: string): string {
   const map: Record<string, string> = {
     admin_user_created: "Buat akun",
     admin_user_updated: "Ubah status akun",

@@ -57,6 +57,18 @@ export default function MentorOverviewPage() {
     [db.users]
   );
 
+  const activeMenteesCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const ip of db.internships) {
+      if (ip.mentorId !== mentorId || !ip.isActive) continue;
+      const u = userMap.get(ip.internId);
+      if (u && u.role === "intern" && u.isActive) {
+        ids.add(u.id);
+      }
+    }
+    return ids.size;
+  }, [db.internships, mentorId, userMap]);
+
   // Gabungkan kasus terbuka (Koreksi/GPS + Izin/Sakit) untuk "Perlu ditinjau"
   const pendingItems = useMemo(() => {
     const rev = db.reviewRequests
@@ -118,7 +130,7 @@ export default function MentorOverviewPage() {
         items={[
           {
             label: "Peserta bimbingan",
-            value: kpi.totalScheduled,
+            value: activeMenteesCount,
             icon: <UsersRound className="h-5 w-5" />,
             iconBg: "#EDF4FE",
             iconColor: "#1654AC",
@@ -190,10 +202,7 @@ export default function MentorOverviewPage() {
                     <span className="hidden sm:inline text-[13px] text-text-muted tabular-nums">
                       {item.time}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-action-blue">
-                      Tinjau
-                      <Eye className="h-4 w-4 text-action-blue" />
-                    </span>
+                    <Eye className="h-4 w-4 text-action-blue" />
                   </div>
                 </Link>
               ))}
@@ -277,7 +286,6 @@ export default function MentorOverviewPage() {
                 <th className="px-4 py-3 font-medium">Masuk</th>
                 <th className="px-4 py-3 font-medium">Pulang</th>
                 <th className="px-4 py-3 font-medium">Status</th>
-                <th className="w-10 px-4 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-border-default text-[14px]">
@@ -319,13 +327,7 @@ export default function MentorOverviewPage() {
                       status={r.day.dailyStatus}
                       leaveStatus={r.day.leaveStatus}
                       leaveRequestStatus={r.day.leaveRequestStatus}
-                      isCorrected={r.day.isCorrected}
                     />
-                  </td>
-                  <td className="px-4 py-3.5 text-right text-text-subtle">
-                    <Link href="/mentor/interns" aria-label="Detail presensi">
-                      <Eye className="h-4 w-4 inline-block" />
-                    </Link>
                   </td>
                 </tr>
               ))}

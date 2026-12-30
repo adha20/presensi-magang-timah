@@ -62,7 +62,7 @@ export default function LoginPage() {
       <section className="relative lg:w-[47.2%] lg:min-h-screen h-[300px] bg-brand-navy-dark overflow-hidden shrink-0">
         <Image
           src="/images/kantor-timah.png"
-          alt="Kantor Pusat PT Timah (Persero) Tbk Pangkalpinang"
+          alt="Kantor Pusat PT Timah Tbk Pangkalpinang"
           fill
           className="object-cover object-center"
           priority
@@ -93,7 +93,7 @@ export default function LoginPage() {
           </h1>
           <p className="mt-3 flex items-center gap-2 text-[14px] lg:text-[17px] font-medium text-[#d9e6f7]">
             <MapPin className="h-[18px] w-[18px] shrink-0" />
-            <span>Kantor PT Timah (Persero) Tbk. Pangkalpinang</span>
+            <span>Kantor PT Timah Tbk. Pangkalpinang</span>
           </p>
         </div>
       </section>
@@ -107,7 +107,7 @@ export default function LoginPage() {
             Masuk ke akun
           </h2>
           <p className="mt-2.5 text-[15px] leading-[22px] text-text-secondary">
-            Gunakan akun yang diberikan oleh admin PT Timah (Persero) Tbk.
+            Gunakan akun yang diberikan oleh admin PT Timah Tbk.
           </p>
 
           <form onSubmit={handleSubmit} className="mt-8 space-y-5">
@@ -212,7 +212,7 @@ export default function LoginPage() {
         </div>
 
         <footer className="mt-8 text-center text-[13px] font-medium text-text-secondary">
-          PT Timah (Persero) Tbk
+          PT Timah Tbk
         </footer>
       </section>
 

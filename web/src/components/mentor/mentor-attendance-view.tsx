@@ -7,7 +7,6 @@ import {
   Calendar,
   ChevronDown,
   Download,
-  Eye,
   ListFilter,
   X,
 } from "lucide-react";
@@ -170,7 +169,6 @@ function MentorAttendanceTable({
                 <th className="px-4 py-3 font-medium">Pulang</th>
                 <th className="px-4 py-3 font-medium">Jurnal</th>
                 <th className="px-4 py-3 font-medium">Status harian</th>
-                <th className="w-10 px-4 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-border-default text-[14px]">
@@ -229,17 +227,13 @@ function MentorAttendanceTable({
                       status={r.day.dailyStatus}
                       leaveStatus={r.day.leaveStatus}
                       leaveRequestStatus={r.day.leaveRequestStatus}
-                      isCorrected={r.day.isCorrected}
                     />
-                  </td>
-                  <td className="px-4 py-3.5 text-right text-text-subtle">
-                    <Eye className="h-4 w-4 inline-block" />
                   </td>
                 </tr>
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-6 py-14 text-center">
+                  <td colSpan={6} className="px-6 py-14 text-center">
                     <p className="text-[14px] font-medium text-brand-navy">
                       Tidak ada peserta pada filter ini.
                     </p>
@@ -299,7 +293,6 @@ function MentorAttendanceTable({
                     status={selectedRow.day.dailyStatus}
                     leaveStatus={selectedRow.day.leaveStatus}
                     leaveRequestStatus={selectedRow.day.leaveRequestStatus}
-                    isCorrected={selectedRow.day.isCorrected}
                   />
                 </div>
 

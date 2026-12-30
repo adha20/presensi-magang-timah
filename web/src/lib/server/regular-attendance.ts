@@ -256,7 +256,8 @@ export async function handleRegularAttendanceSubmission(
     return apiError(gpsResult.httpStatus, gpsResult.reasonCode, gpsResult.message);
   }
 
-  // Tahap Lanjutan P2: Verifikasi wajah & liveness opsional bila FACE_VERIFICATION_ENABLED=true
+  // Tahap Lanjutan P2: Verifikasi wajah wajib dijalankan bila FACE_VERIFICATION_ENABLED=true
+  // (termasuk saat GPS borderline, supaya wajah yang berbeda tidak bisa lolos presensi)
   let finalOutcome = gpsResult.outcome;
   let finalReasonCode = gpsResult.reasonCode;
   let finalMessage = gpsResult.message;
@@ -275,7 +276,7 @@ export async function handleRegularAttendanceSubmission(
     } else {
       const { data: enrollment } = await db
         .from("face_enrollments")
-        .select("face_token, status")
+        .select("face_token, evidence_id, status")
         .eq("intern_id", actor.id)
         .eq("status", "active")
         .maybeSingle();
@@ -285,6 +286,32 @@ export async function handleRegularAttendanceSubmission(
           photoBuffer: cleanJpeg.buffer,
           enrolledFaceToken: enrollment.face_token
         });
+
+        // Jika token Face++ kedaluwarsa (HTTP 400 INVALID_FACE_TOKEN), ulangi otomatis memakai foto pendaftaran tersimpan
+        if (
+          faceVerifResult.decision === "service_unavailable" &&
+          faceVerifResult.reason.includes("INVALID_FACE_TOKEN") &&
+          enrollment.evidence_id
+        ) {
+          const { data: enrolledEv } = await db
+            .from("evidence")
+            .select("storage_bucket, storage_key")
+            .eq("id", enrollment.evidence_id)
+            .maybeSingle();
+          if (enrolledEv?.storage_bucket && enrolledEv?.storage_key) {
+            const { data: downloaded } = await db.storage
+              .from(enrolledEv.storage_bucket)
+              .download(enrolledEv.storage_key);
+            if (downloaded) {
+              const enrolledPhotoBuffer = Buffer.from(await downloaded.arrayBuffer());
+              faceVerifResult = await verifyFaceWithProvider({
+                photoBuffer: cleanJpeg.buffer,
+                enrolledFaceToken: enrollment.face_token,
+                enrolledPhotoBuffer
+              });
+            }
+          }
+        }
 
         // Bila wajah tidak cocok / tidak terdeteksi wajah jelas -> tolak keras HTTP 422
         // (tidak mencatat presensi masuk/pulang, sehingga Mobile otomatis mengarahkan ke opsi "Ajukan koreksi ke mentor" atau foto ulang).
@@ -321,6 +348,7 @@ export async function handleRegularAttendanceSubmission(
           return apiError(422, "FACE_MISMATCH", faceVerifResult.reason);
         }
 
+        // Jika layanan Face++ sedang gangguan/tidak tersedia, alihkan ke tinjauan Mentor agar tidak memblokir peserta sah
         if (faceVerifResult.decision === "service_unavailable") {
           const faceCode = "FACE_SERVICE_UNAVAILABLE_REVIEW";
           finalOutcome = "pending_review";

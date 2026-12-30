@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Camera,
   CameraOff,
@@ -53,7 +54,10 @@ interface FaceCapabilities {
   matchThreshold: number;
 }
 
-export default function AdminFaceEnrollmentPage() {
+function FaceEnrollmentInner() {
+  const searchParams = useSearchParams();
+  const requestedInternId = searchParams.get("internId") ?? "";
+  const appliedRequestedInternRef = useRef<string>("");
   const { db } = useAppStore();
   const interns = useMemo(
     () =>
@@ -65,7 +69,7 @@ export default function AdminFaceEnrollmentPage() {
     [db.users]
   );
 
-  const [internId, setInternId] = useState("");
+  const [internId, setInternId] = useState(requestedInternId);
   const [consentRecorded, setConsentRecorded] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
@@ -195,10 +199,25 @@ export default function AdminFaceEnrollmentPage() {
   }, [stopCamera]);
 
   useEffect(() => {
+    if (
+      requestedInternId &&
+      appliedRequestedInternRef.current !== requestedInternId &&
+      interns.some((u) => u.id === requestedInternId)
+    ) {
+      appliedRequestedInternRef.current = requestedInternId;
+      setInternId(requestedInternId);
+      return;
+    }
+    if (
+      requestedInternId &&
+      appliedRequestedInternRef.current !== requestedInternId
+    ) {
+      return;
+    }
     if (!internId && interns.length > 0) {
       setInternId(interns[0].id);
     }
-  }, [internId, interns]);
+  }, [internId, interns, requestedInternId]);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -551,5 +570,19 @@ export default function AdminFaceEnrollmentPage() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+export default function AdminFaceEnrollmentPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="text-[14px] text-text-muted">
+          Memuat pendaftaran wajah...
+        </div>
+      }
+    >
+      <FaceEnrollmentInner />
+    </Suspense>
   );
 }

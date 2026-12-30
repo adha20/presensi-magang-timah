@@ -50,9 +50,11 @@ function generateNextInternCode(
 export function AddInternModal({
   open,
   onOpenChange,
+  onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCreated?: () => void;
 }) {
   const { db, session, addIntern } = useAppStore();
 
@@ -114,6 +116,7 @@ export function AddInternModal({
       }
       setCreatedInternId(res.data?.internId ?? null);
       setCreatedName(fullName.trim());
+      onCreated?.();
     } finally {
       setSubmitting(false);
     }
