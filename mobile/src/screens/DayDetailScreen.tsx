@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Path, Circle } from "react-native-svg";
+import type { DailyStatus } from "@/types/api";
 import {
   ActivityIndicator,
   Image,
@@ -24,6 +25,49 @@ import {
   resolveEffectiveTimeLabel
 } from "@/utils/format";
 import { InfoBanner, PrimaryButton } from "@/components/UiPrimitives";
+
+
+function AttendanceStatusIcon({
+  status,
+  color
+}: {
+  status: DailyStatus;
+  color: string;
+}) {
+  const paths: Record<string, string> = {
+    lengkap: "M8 12l3 3 5-6",
+    sudah_masuk: "M12 7v10M8 13l4 4 4-4",
+    menunggu_tinjauan: "M12 7v5l3 2",
+    izin_disetujui: "M8 12l3 3 5-6",
+    sakit_disetujui: "M12 7v10M7 12h10",
+    perlu_perbaikan: "M12 7v6M12 16h.01",
+    belum_lengkap: "M12 7v5l3 2",
+    tidak_terjadwal: "M8 10h8M9 7v2M15 7v2M8 10v6h8v-6",
+    belum_tercatat: "M8 12h8"
+  };
+
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24">
+      <Circle
+        cx={12}
+        cy={12}
+        r={9}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.7}
+      />
+      <Path
+        d={paths[status] ?? "M8 12h8"}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 
 export function DayDetailScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -78,19 +122,17 @@ export function DayDetailScreen() {
           <Text style={styles.pageTitle}>Detail presensi</Text>
         </View>
 
-        
+
         <View style={styles.headerRow}>
           <Text style={styles.title}>
             {formatWibDateLong(day.work_date_wib)}
           </Text>
 
           <View style={styles.statusRow}>
-            <View
-              style={[
-                styles.statusDot,
-                { backgroundColor: badge.fg }
-              ]}
-            />
+                      <AttendanceStatusIcon
+            status={day.daily_status}
+            color={badge.fg}
+          />
 
             <Text
               style={[
@@ -101,13 +143,33 @@ export function DayDetailScreen() {
               {badge.label}
             </Text>
           </View>
+            <View style={styles.locationRow}>
+              <Svg width={16} height={16} viewBox="0 0 24 24">
+                <Path
+                  d="M20 10c0 6-8 11-8 11S4 16 4 10a8 8 0 1 1 16 0Z"
+                  fill="none"
+                  stroke={COLORS.textSecondary}
+                  strokeWidth={1.7}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <Circle
+                  cx={12}
+                  cy={10}
+                  r={2.5}
+                  fill="none"
+                  stroke={COLORS.textSecondary}
+                  strokeWidth={1.7}
+                />
+              </Svg>
 
-          <Text style={styles.subtitle}>
-            {day.location_snapshot_name ?? "Lokasi kerja"}
-          </Text>
-        </View>
+              <Text style={styles.subtitle}>
+                {day.location_snapshot_name ?? "Lokasi kerja"}
+              </Text>
+            </View>
+          </View>
 
-        
+
 <Text style={styles.sectionTitle}>
   Waktu presensi
 </Text>
@@ -132,9 +194,31 @@ export function DayDetailScreen() {
           </View>
         </View>
 
+
         {day.late_minutes > 0 && (
-          <View style={{ marginBottom: 14 }}>
-            <InfoBanner tone="warning" body={`Terlambat ${day.late_minutes} menit.`} />
+          <View style={styles.lateBanner}>
+            <Svg width={18} height={18} viewBox="0 0 24 24">
+              <Circle
+                cx={12}
+                cy={12}
+                r={9}
+                fill="none"
+                stroke={COLORS.warning}
+                strokeWidth={1.7}
+              />
+              <Path
+                d="M12 7v5l3 2"
+                fill="none"
+                stroke={COLORS.warning}
+                strokeWidth={1.7}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+
+            <Text style={styles.lateText}>
+              Terlambat {day.late_minutes} menit.
+            </Text>
           </View>
         )}
 
@@ -204,7 +288,26 @@ export function DayDetailScreen() {
                 return (
                   <View key={ev.id} style={styles.evBox}>
                     <View style={styles.evHeader}>
-                      
+
+                      <Svg width={22} height={22} viewBox="0 0 24 24">
+                        <Path
+                          d="M4 7h4l2-3h4l2 3h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"
+                          fill="none"
+                          stroke={COLORS.slate}
+                          strokeWidth={1.6}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        <Circle
+                          cx={12}
+                          cy={13}
+                          r={3.5}
+                          fill="none"
+                          stroke={COLORS.slate}
+                          strokeWidth={1.6}
+                        />
+                      </Svg>
+
                       <View style={styles.evInfo}>
                         <Text style={styles.evLabel}>
                           Foto {ev.event_type === "in" ? "masuk" : "pulang"}
@@ -218,13 +321,31 @@ export function DayDetailScreen() {
                         <TouchableOpacity
                           onPress={() => loadEvidenceSignedUrl(evId)}
                           disabled={loadingPhotoId === evId}
+                          style={styles.evidenceButton}
+                          activeOpacity={0.7}
+                          accessibilityRole="button"
                         >
                           {loadingPhotoId === evId ? (
                             <ActivityIndicator size="small" color={COLORS.navy} />
                           ) : (
-                            <Text style={{ color: COLORS.teal, fontWeight: "700", fontSize: 13 }}>
+
+                          <>
+                            <Text style={styles.evidenceButtonText}>
                               Lihat bukti
                             </Text>
+
+                            <Svg width={14} height={14} viewBox="0 0 24 24">
+                              <Path
+                                d="M9 5l7 7-7 7"
+                                fill="none"
+                                stroke={COLORS.teal}
+                                strokeWidth={2}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </Svg>
+                          </>
+
                           )}
                         </TouchableOpacity>
                       )}
@@ -308,11 +429,17 @@ const styles = StyleSheet.create({
     lineHeight: 30
   },
 
+  locationRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 10
+  },
   subtitle: {
+    flex: 1,
     fontSize: 13,
     color: COLORS.textSecondary,
-    lineHeight: 19,
-    marginTop: 8
+    lineHeight: 19
   },
 
   statusRow: {
@@ -320,12 +447,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     marginTop: 8
-  },
-
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4
   },
 
   statusText: {
@@ -379,7 +500,22 @@ const styles = StyleSheet.create({
     fontWeight: "400",
     color: COLORS.textSecondary
   },
-
+  lateBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: COLORS.warningBg,
+    borderRadius: 8,
+    marginBottom: 14
+  },
+  lateText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.warning
+  },
   card: {
     backgroundColor: COLORS.white,
     marginTop: 12,
@@ -456,10 +592,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    gap: 12,
+    gap: 10,
     minHeight: 44
   },
-
   evInfo: {
     flex: 1,
     minWidth: 0
@@ -476,7 +611,19 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginTop: 4
   },
+  evidenceButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 4,
+    minHeight: 44
+  },
 
+  evidenceButtonText: {
+    color: COLORS.teal,
+    fontSize: 13,
+    fontWeight: "600"
+  },
   evImg: {
     width: "100%",
     height: 220,

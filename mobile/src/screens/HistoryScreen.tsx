@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from "react";
+import Svg, { Path, Circle } from "react-native-svg";
 import {
   FlatList,
   RefreshControl,
@@ -13,10 +14,56 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useAuth } from "@/context/AuthContext";
 import { mobileApiFetch } from "@/lib/api";
 import type { RootStackParamList } from "@/navigation/types";
-import type { AttendanceDayItem, AttendanceListResponse } from "@/types/api";
+import type {
+  AttendanceDayItem,
+  AttendanceListResponse,
+  DailyStatus
+} from "@/types/api";
 import { COLORS } from "@/theme/tokens";
 import { formatDateTile, getDailyStatusBadge, resolveEffectiveTimeLabel } from "@/utils/format";
 import { InfoBanner } from "@/components/UiPrimitives";
+
+
+function AttendanceStatusIcon({
+  status,
+  color
+}: {
+  status: DailyStatus;
+  color: string;
+}) {
+  const paths: Record<string, string> = {
+    lengkap: "M8 12l3 3 5-6",
+    sudah_masuk: "M12 7v10M8 13l4 4 4-4",
+    menunggu_tinjauan: "M12 7v5l3 2",
+    izin_disetujui: "M8 12l3 3 5-6",
+    sakit_disetujui: "M12 7v10M7 12h10",
+    perlu_perbaikan: "M12 7v6M12 16h.01",
+    belum_lengkap: "M12 7v5l3 2",
+    tidak_terjadwal: "M8 10h8M9 7v2M15 7v2M8 10v6h8v-6",
+    belum_tercatat: "M8 12h8"
+  };
+
+  return (
+    <Svg width={14} height={14} viewBox="0 0 24 24">
+      <Circle
+        cx={12}
+        cy={12}
+        r={9}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.7}
+      />
+      <Path
+        d={paths[status] ?? "M8 12h8"}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
 
 export function HistoryScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -65,13 +112,38 @@ export function HistoryScreen() {
         <Text style={styles.title}>Riwayat</Text>
       </View>
 
+
       {isFrozen && (
-        <View style={{ paddingHorizontal: 20, marginBottom: 10 }}>
-          <InfoBanner
-            tone="info"
-            title="Akses hanya baca (View-Only)"
-            body="Periode koreksi pasca magang telah berakhir. Anda hanya dapat meninjau catatan kehadiran dan komentar mentor."
-          />
+        <View style={styles.viewOnlyBanner}>
+          <View style={styles.viewOnlyIcon}>
+            <Svg width={20} height={20} viewBox="0 0 24 24">
+              <Path
+                d="M7 10V7a5 5 0 0 1 10 0v3
+                  M6 10h12a1 1 0 0 1 1 1v9
+                  a1 1 0 0 1-1 1H6
+                  a1 1 0 0 1-1-1v-9
+                  a1 1 0 0 1 1-1Z
+                  M12 14v3"
+                fill="none"
+                stroke={COLORS.slate}
+                strokeWidth={1.6}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Svg>
+          </View>
+
+          <View style={styles.viewOnlyContent}>
+            <Text style={styles.viewOnlyTitle}>
+              Akses hanya baca
+            </Text>
+
+            <Text style={styles.viewOnlyBody}>
+              Periode koreksi pasca magang telah berakhir.
+              Anda hanya dapat meninjau catatan kehadiran
+              dan komentar mentor.
+            </Text>
+          </View>
         </View>
       )}
 
@@ -165,6 +237,11 @@ export function HistoryScreen() {
                 </View>
 
                 <View style={styles.statusContainer}>
+                  <AttendanceStatusIcon
+                    status={item.daily_status}
+                    color={badge.fg}
+                  />
+
                   <Text
                     style={[
                       styles.statusText,
@@ -206,6 +283,38 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.textSecondary,
     marginTop: 2
+  },
+
+  viewOnlyBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginHorizontal: 20,
+    marginBottom: 16,
+    padding: 14,
+    gap: 12,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 12
+  },
+  viewOnlyIcon: {
+    width: 24,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  viewOnlyContent: {
+    flex: 1
+  },
+  viewOnlyTitle: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.slate,
+    marginBottom: 4
+  },
+  viewOnlyBody: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: COLORS.textSecondary
   },
 
   tabStrip: {
@@ -296,10 +405,14 @@ const styles = StyleSheet.create({
     marginTop: 4
   },
   statusContainer: {
-    maxWidth: "36%",
-    alignItems: "flex-end"
+    maxWidth: "42%",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 5
   },
   statusText: {
+    flexShrink: 1,
     fontSize: 11,
     fontWeight: "500",
     textAlign: "right"
