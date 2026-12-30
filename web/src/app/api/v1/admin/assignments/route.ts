@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
+import { getOrLoadWithCache, invalidateCacheByPrefix } from "@/lib/server/server-cache";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
 
@@ -17,18 +18,26 @@ export async function GET(request: NextRequest) {
   if ("response" in auth) {
     return auth.response;
   }
-  const db = getSupabaseAdmin();
-  const { data, error } = await db
-    .from("location_assignments")
-    .select(
-      "*, location:locations(id, name, radius_meters), internship:internships(id, intern:profiles!internships_intern_id_fkey(full_name))"
-    )
-    .order("start_date", { ascending: false });
+  const result = await getOrLoadWithCache({
+    key: "admin:assignments:all",
+    ttlMs: 15_000,
+    shouldCache: (val) => val.error === null,
+    loader: async () => {
+      const db = getSupabaseAdmin();
+      const { data, error } = await db
+        .from("location_assignments")
+        .select(
+          "*, location:locations(id, name, radius_meters), internship:internships(id, intern:profiles!internships_intern_id_fkey(full_name))"
+        )
+        .order("start_date", { ascending: false });
+      return { items: data ?? [], error: error?.message ?? null };
+    }
+  });
 
-  if (error) {
-    return apiError(500, "ASSIGNMENTS_FETCH_FAILED", error.message);
+  if (result.error) {
+    return apiError(500, "ASSIGNMENTS_FETCH_FAILED", result.error);
   }
-  return apiSuccess({ items: data ?? [] });
+  return apiSuccess({ items: result.items });
 }
 
 export async function POST(request: NextRequest) {
@@ -68,6 +77,8 @@ export async function POST(request: NextRequest) {
     const status = error?.code === "23505" ? 409 : 422;
     return apiError(status, "ASSIGNMENT_CREATE_FAILED", error?.message ?? "Gagal menyimpan penugasan lapangan.");
   }
+
+  invalidateCacheByPrefix("admin:assignments:");
 
   await writeAuditLog({
     actorId: auth.actor.id,

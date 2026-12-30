@@ -188,18 +188,6 @@ export async function POST(request: NextRequest) {
   }
 
   const recalc = await recalculateAttendanceDay(dayRow.id, ctx, nowUtc);
-  await writeAuditLog({
-    actorId: actor.id,
-    action: "daily_log_saved",
-    targetType: "daily_log",
-    targetId: logRow.id,
-    metadataSafe: {
-      attendanceDayId: dayRow.id,
-      workDateWib: dayRow.work_date_wib,
-      progressPercent: input.progressPercent
-    }
-  });
-
   const responseBody = {
     dailyLogId: logRow.id,
     attendanceDayId: dayRow.id,
@@ -209,16 +197,29 @@ export async function POST(request: NextRequest) {
     checkoutUnlocked: true
   };
 
-  if (idem) {
-    await saveIdempotencyResponse({
+  await Promise.all([
+    writeAuditLog({
       actorId: actor.id,
-      operation: "logs:upsert",
-      key: idem.key,
-      requestHash: idem.requestHash,
-      statusCode: 200,
-      responseBody
-    });
-  }
+      action: "daily_log_saved",
+      targetType: "daily_log",
+      targetId: logRow.id,
+      metadataSafe: {
+        attendanceDayId: dayRow.id,
+        workDateWib: dayRow.work_date_wib,
+        progressPercent: input.progressPercent
+      }
+    }),
+    idem
+      ? saveIdempotencyResponse({
+          actorId: actor.id,
+          operation: "logs:upsert",
+          key: idem.key,
+          requestHash: idem.requestHash,
+          statusCode: 200,
+          responseBody
+        })
+      : Promise.resolve()
+  ]);
 
   return apiSuccess(responseBody, 200);
 }

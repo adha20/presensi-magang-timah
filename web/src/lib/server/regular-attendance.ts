@@ -166,12 +166,19 @@ export async function handleRegularAttendanceSubmission(
   const db = getSupabaseAdmin();
   const dayRow = await ensureAttendanceDay(ctx, todayWib);
 
-  // Cek apakah sudah pernah tercatat (kecuali rejected) untuk hari & event yang sama
-  const { data: existingEvents } = await db
-    .from("attendance_events")
-    .select("id, event_type, validation_status")
-    .eq("attendance_day_id", dayRow.id);
+  // Jalankan pengecekan event hari ini, jurnal (jika pulang), dan lokasi efektif secara paralel
+  const [{ data: existingEvents }, dailyLogRes, resolvedLoc] = await Promise.all([
+    db
+      .from("attendance_events")
+      .select("id, event_type, validation_status")
+      .eq("attendance_day_id", dayRow.id),
+    eventType === "out"
+      ? db.from("daily_logs").select("id").eq("attendance_day_id", dayRow.id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    resolveLocationForDate(ctx, todayWib)
+  ]);
 
+  // Cek apakah sudah pernah tercatat (kecuali rejected) untuk hari & event yang sama
   const existingList = existingEvents ?? [];
   const hasNonRejectedSameType = existingList.some(
     (e) => e.event_type === eventType && e.validation_status !== "rejected"
@@ -199,13 +206,7 @@ export async function handleRegularAttendanceSubmission(
       );
     }
 
-    const { data: dailyLog } = await db
-      .from("daily_logs")
-      .select("id")
-      .eq("attendance_day_id", dayRow.id)
-      .maybeSingle();
-
-    if (!dailyLog) {
+    if (!dailyLogRes.data) {
       return apiError(
         422,
         "DAILY_LOG_REQUIRED_BEFORE_CHECKOUT",
@@ -215,7 +216,6 @@ export async function handleRegularAttendanceSubmission(
   }
 
   // Tentukan titik acuan lokasi: pulang mengikuti snapshot saat masuk (atau penempatan aktif)
-  const resolvedLoc = await resolveLocationForDate(ctx, todayWib);
   const targetLat =
     eventType === "out" && dayRow.location_snapshot_lat !== null
       ? Number(dayRow.location_snapshot_lat)
@@ -329,55 +329,51 @@ export async function handleRegularAttendanceSubmission(
       throw new Error(evErr?.message ?? "Gagal menyimpan peristiwa presensi.");
     }
 
+    const preRecalcTasks: Array<PromiseLike<unknown>> = [];
     if (faceVerifResult) {
-      await db
-        .from("face_verification_logs")
-        .insert({
-          attendance_event_id: evInserted.id,
-          intern_id: actor.id,
-          provider: faceVerifResult.provider,
-          match_confidence: faceVerifResult.matchConfidence,
-          liveness_score: faceVerifResult.livenessScore,
-          is_live: faceVerifResult.isLive,
-          threshold_used: faceVerifResult.thresholdUsed,
-          decision: faceVerifResult.decision,
-          reason: faceVerifResult.reason
-        })
-        .then(() => {});
+      preRecalcTasks.push(
+        db
+          .from("face_verification_logs")
+          .insert({
+            attendance_event_id: evInserted.id,
+            intern_id: actor.id,
+            provider: faceVerifResult.provider,
+            match_confidence: faceVerifResult.matchConfidence,
+            liveness_score: faceVerifResult.livenessScore,
+            is_live: faceVerifResult.isLive,
+            threshold_used: faceVerifResult.thresholdUsed,
+            decision: faceVerifResult.decision,
+            reason: faceVerifResult.reason
+          })
+          .then(() => {})
+      );
     }
 
     if (finalOutcome === "pending_review") {
-      await db.from("review_requests").insert({
-        attendance_day_id: dayRow.id,
-        internship_id: ctx.id,
-        attendance_event_id: evInserted.id,
-        request_type: eventType,
-        original_time_utc: nowUtc.toISOString(),
-        proposed_time_utc: nowUtc.toISOString(),
-        reason_category: isMockGps
-          ? "mock_gps"
-          : finalReasonCode.startsWith("FACE_") || finalReasonCode.startsWith("NON_BIOMETRIC")
-          ? "face_verification"
-          : "borderline_gps",
-        reason_note: noteReason || finalMessage,
-        status: "pending"
-      });
+      preRecalcTasks.push(
+        db.from("review_requests").insert({
+          attendance_day_id: dayRow.id,
+          internship_id: ctx.id,
+          attendance_event_id: evInserted.id,
+          request_type: eventType,
+          original_time_utc: nowUtc.toISOString(),
+          proposed_time_utc: nowUtc.toISOString(),
+          reason_category: isMockGps
+            ? "mock_gps"
+            : finalReasonCode.startsWith("FACE_") || finalReasonCode.startsWith("NON_BIOMETRIC")
+            ? "face_verification"
+            : "borderline_gps",
+          reason_note: noteReason || finalMessage,
+          status: "pending"
+        })
+      );
+    }
+
+    if (preRecalcTasks.length > 0) {
+      await Promise.all(preRecalcTasks);
     }
 
     const recalc = await recalculateAttendanceDay(dayRow.id, ctx, nowUtc);
-    await writeAuditLog({
-      actorId: actor.id,
-      action: eventType === "in" ? "attendance_check_in" : "attendance_check_out",
-      targetType: "attendance_event",
-      targetId: evInserted.id,
-      metadataSafe: {
-        workDateWib: todayWib,
-        validationStatus: finalOutcome,
-        reasonCode: finalReasonCode,
-        dailyStatus: recalc.dailyStatus
-      }
-    });
-
     const responseBody = {
       attendanceDayId: dayRow.id,
       eventId: evInserted.id,
@@ -400,14 +396,28 @@ export async function handleRegularAttendanceSubmission(
     };
 
     const statusCode = 201;
-    await saveIdempotencyResponse({
-      actorId: actor.id,
-      operation,
-      key: idem.key,
-      requestHash: idem.requestHash,
-      statusCode,
-      responseBody
-    });
+    await Promise.all([
+      writeAuditLog({
+        actorId: actor.id,
+        action: eventType === "in" ? "attendance_check_in" : "attendance_check_out",
+        targetType: "attendance_event",
+        targetId: evInserted.id,
+        metadataSafe: {
+          workDateWib: todayWib,
+          validationStatus: finalOutcome,
+          reasonCode: finalReasonCode,
+          dailyStatus: recalc.dailyStatus
+        }
+      }),
+      saveIdempotencyResponse({
+        actorId: actor.id,
+        operation,
+        key: idem.key,
+        requestHash: idem.requestHash,
+        statusCode,
+        responseBody
+      })
+    ]);
 
     return apiSuccess(responseBody, statusCode);
   } catch (err) {

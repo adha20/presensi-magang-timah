@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getEvidenceRetentionDays, getSupabaseAdmin, getEvidenceBucketName } from "./supabase-admin";
 import type { ActiveInternshipContext } from "./auth-guard";
+import { getOrLoadWithCache } from "./server-cache";
 import {
   calculateLatenessMinutes,
   getIsoDayOfWeek,
@@ -34,11 +35,19 @@ export async function resolveLocationForDate(
     .maybeSingle();
 
   const targetLocId = assignment?.location_id ?? ctx.baseLocationId;
-  const { data: loc } = await db
-    .from("locations")
-    .select("id, name, latitude, longitude, radius_meters, max_gps_accuracy_meters, is_active")
-    .eq("id", targetLocId)
-    .maybeSingle();
+  const loc = await getOrLoadWithCache({
+    key: `admin:locations:by-id:${targetLocId}`,
+    ttlMs: 45_000,
+    shouldCache: (val) => val !== null,
+    loader: async () => {
+      const { data } = await db
+        .from("locations")
+        .select("id, name, latitude, longitude, radius_meters, max_gps_accuracy_meters, is_active")
+        .eq("id", targetLocId)
+        .maybeSingle();
+      return data ?? null;
+    }
+  });
 
   if (!loc) {
     return null;
@@ -343,9 +352,13 @@ export interface StoredAttendanceEventRow {
   evidence_id: string | null;
 }
 
+const EVENT_QUERY_CHUNK_SIZE = 80;
+const EVENT_SELECT_COLUMNS =
+  "id, attendance_day_id, event_type, server_time_utc, claimed_time_utc, source, accuracy_m, distance_m, is_mock_gps, validation_status, validation_reason, evidence_id";
+
 /**
- * Mengambil attendance_events per attendance_day_id secara terpisah untuk menghindari
- * ambiguitas multi-FK PostgREST (effective_in_event_id / effective_out_event_id / attendance_day_id).
+ * Mengambil attendance_events per attendance_day_id secara terpisah & ter-chunk (80 ID per batch)
+ * untuk menghindari ambiguitas multi-FK PostgREST maupun HTTP 414 URI Too Long pada rekap skala besar.
  */
 export async function fetchEventsGroupedByDay(
   dayIds: string[]
@@ -354,20 +367,34 @@ export async function fetchEventsGroupedByDay(
   if (dayIds.length === 0) {
     return grouped;
   }
-  const db = getSupabaseAdmin();
-  const { data, error } = await db
-    .from("attendance_events")
-    .select("*")
-    .in("attendance_day_id", dayIds)
-    .order("created_at", { ascending: true });
 
-  if (error) {
-    throw new Error(`Gagal memuat peristiwa presensi: ${error.message}`);
+  const db = getSupabaseAdmin();
+  const chunks: string[][] = [];
+  for (let i = 0; i < dayIds.length; i += EVENT_QUERY_CHUNK_SIZE) {
+    chunks.push(dayIds.slice(i, i + EVENT_QUERY_CHUNK_SIZE));
   }
-  for (const row of (data ?? []) as StoredAttendanceEventRow[]) {
-    const list = grouped.get(row.attendance_day_id) ?? [];
-    list.push(row);
-    grouped.set(row.attendance_day_id, list);
+
+  const chunkResults = await Promise.all(
+    chunks.map(async (chunk) => {
+      const { data, error } = await db
+        .from("attendance_events")
+        .select(EVENT_SELECT_COLUMNS)
+        .in("attendance_day_id", chunk)
+        .order("created_at", { ascending: true });
+
+      if (error) {
+        throw new Error(`Gagal memuat peristiwa presensi: ${error.message}`);
+      }
+      return (data ?? []) as StoredAttendanceEventRow[];
+    })
+  );
+
+  for (const rows of chunkResults) {
+    for (const row of rows) {
+      const list = grouped.get(row.attendance_day_id) ?? [];
+      list.push(row);
+      grouped.set(row.attendance_day_id, list);
+    }
   }
   return grouped;
 }

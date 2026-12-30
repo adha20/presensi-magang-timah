@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
+import { getOrLoadWithCache, invalidateCacheByPrefix } from "@/lib/server/server-cache";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
 
@@ -22,15 +23,23 @@ export async function GET(request: NextRequest) {
   if ("response" in auth) {
     return auth.response;
   }
-  const db = getSupabaseAdmin();
-  const { data, error } = await db
-    .from("locations")
-    .select("*")
-    .order("name", { ascending: true });
-  if (error) {
-    return apiError(500, "LOCATIONS_FETCH_FAILED", error.message);
+  const result = await getOrLoadWithCache({
+    key: "admin:locations:all",
+    ttlMs: 45_000,
+    shouldCache: (val) => val.error === null,
+    loader: async () => {
+      const db = getSupabaseAdmin();
+      const { data, error } = await db
+        .from("locations")
+        .select("*")
+        .order("name", { ascending: true });
+      return { items: data ?? [], error: error?.message ?? null };
+    }
+  });
+  if (result.error) {
+    return apiError(500, "LOCATIONS_FETCH_FAILED", result.error);
   }
-  return apiSuccess({ items: data ?? [] });
+  return apiSuccess({ items: result.items });
 }
 
 export async function POST(request: NextRequest) {
@@ -79,6 +88,8 @@ export async function POST(request: NextRequest) {
   if (error || !created) {
     return apiError(422, "LOCATION_CREATE_FAILED", error?.message ?? "Gagal menyimpan lokasi.");
   }
+
+  invalidateCacheByPrefix("admin:locations:");
 
   await writeAuditLog({
     actorId: actor.id,

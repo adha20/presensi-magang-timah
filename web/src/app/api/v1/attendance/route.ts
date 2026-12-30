@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
     .from("attendance_days")
     .select(
       `
-      *,
+      id, internship_id, work_date_wib, daily_status, late_minutes, is_corrected, location_snapshot_id, effective_in_event_id, effective_out_event_id,
       daily_logs(*, log_comments(*, mentor:profiles(full_name)))
     `
     )

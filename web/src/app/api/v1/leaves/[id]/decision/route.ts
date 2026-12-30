@@ -83,44 +83,51 @@ export async function POST(
   }
 
   const { ctx } = await getInternPlacementContext(placementInfo.intern_id, nowUtc);
-  const affectedStatuses: Array<{ dateWib: string; dailyStatus: string }> = [];
+  let affectedStatuses: Array<{ dateWib: string; dailyStatus: string }> = [];
 
   if (ctx) {
+    const leaveDates: string[] = [];
     let cursor = leaveRow.start_date as string;
     const endDate = leaveRow.end_date as string;
     for (let i = 0; i < 62 && cursor <= endDate; i += 1) {
-      const dayRow = await ensureAttendanceDay(ctx, cursor);
-      const recalc = await recalculateAttendanceDay(dayRow.id, ctx, nowUtc);
-      affectedStatuses.push({ dateWib: cursor, dailyStatus: recalc.dailyStatus });
+      leaveDates.push(cursor);
       cursor = addCalendarDays(cursor, 1);
     }
+    affectedStatuses = await Promise.all(
+      leaveDates.map(async (d) => {
+        const dayRow = await ensureAttendanceDay(ctx, d);
+        const recalc = await recalculateAttendanceDay(dayRow.id, ctx, nowUtc);
+        return { dateWib: d, dailyStatus: recalc.dailyStatus };
+      })
+    );
   }
 
-  await writeAuditLog({
-    actorId: actor.id,
-    action: "leave_request_decided",
-    targetType: "leave_request",
-    targetId: leaveId,
-    metadataSafe: {
-      decision: input.decision,
-      leaveType: leaveRow.leave_type,
-      startDate: leaveRow.start_date,
-      endDate: leaveRow.end_date
-    }
-  });
-
   // L-03: Tanpa memuat alasan pribadi izin/sakit pada pesan notifikasi
-  await createSafeNotification({
-    userId: placementInfo.intern_id,
-    role: "intern",
-    category: "leave_decided",
-    title:
-      input.decision === "approved"
-        ? `Pengajuan ${leaveRow.leave_type} disetujui`
-        : `Pengajuan ${leaveRow.leave_type} ditolak`,
-    bodySafe: `Status pengajuan untuk ${leaveRow.start_date} s.d. ${leaveRow.end_date} sudah diperbarui Mentor.`,
-    dedupKey: `leave_decided:${leaveId}:${updatedLeave.version}`
-  });
+  await Promise.all([
+    writeAuditLog({
+      actorId: actor.id,
+      action: "leave_request_decided",
+      targetType: "leave_request",
+      targetId: leaveId,
+      metadataSafe: {
+        decision: input.decision,
+        leaveType: leaveRow.leave_type,
+        startDate: leaveRow.start_date,
+        endDate: leaveRow.end_date
+      }
+    }),
+    createSafeNotification({
+      userId: placementInfo.intern_id,
+      role: "intern",
+      category: "leave_decided",
+      title:
+        input.decision === "approved"
+          ? `Pengajuan ${leaveRow.leave_type} disetujui`
+          : `Pengajuan ${leaveRow.leave_type} ditolak`,
+      bodySafe: `Status pengajuan untuk ${leaveRow.start_date} s.d. ${leaveRow.end_date} sudah diperbarui Mentor.`,
+      dedupKey: `leave_decided:${leaveId}:${updatedLeave.version}`
+    })
+  ]);
 
   return apiSuccess({
     leaveRequestId: leaveId,

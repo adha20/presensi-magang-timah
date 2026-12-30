@@ -150,10 +150,18 @@ export async function enrollFaceWithProvider(params: {
       "enroll.jpg"
     );
 
-    const res = await fetch(`${facepp.baseUrl}/detect`, {
-      method: "POST",
-      body: form
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    let res: Response;
+    try {
+      res = await fetch(`${facepp.baseUrl}/detect`, {
+        method: "POST",
+        body: form,
+        signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     if (!res.ok) {
       throw new Error(`Face++ /detect gagal (${res.status}).`);
     }
@@ -251,7 +259,18 @@ export async function verifyFaceWithProvider(params: {
         new Blob([new Uint8Array(params.photoBuffer)], { type: "image/jpeg" }),
         "verify.jpg"
       );
-      const res = await fetch(`${facepp.baseUrl}/compare`, { method: "POST", body: form });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12_000);
+      let res: Response;
+      try {
+        res = await fetch(`${facepp.baseUrl}/compare`, {
+          method: "POST",
+          body: form,
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timer);
+      }
       if (!res.ok) {
         return {
           provider: "facepp",

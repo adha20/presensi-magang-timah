@@ -189,35 +189,19 @@ export async function POST(request: NextRequest) {
       throw new Error(insErr?.message ?? "Gagal menyimpan pengajuan izin/sakit.");
     }
 
-    // Pastikan hari kerja dalam rentang izin ter-recalculate ke Menunggu tinjauan
+    // Pastikan hari kerja dalam rentang izin ter-recalculate ke Menunggu tinjauan secara paralel
+    const leaveDates: string[] = [];
     let cursor = startDate;
     for (let i = 0; i < 62 && cursor <= endDate; i += 1) {
-      const dayRow = await ensureAttendanceDay(ctx, cursor);
-      await recalculateAttendanceDay(dayRow.id, ctx, nowUtc);
+      leaveDates.push(cursor);
       cursor = addCalendarDays(cursor, 1);
     }
-
-    await writeAuditLog({
-      actorId: actor.id,
-      action: "leave_requested",
-      targetType: "leave_request",
-      targetId: leaveRow.id,
-      metadataSafe: {
-        leaveType,
-        startDate,
-        endDate
-      }
-    });
-
-    await createSafeNotification({
-      userId: ctx.mentorId,
-      role: "mentor",
-      category: "leave_requested",
-      title: `Pengajuan ${leaveType} baru`,
-      bodySafe: `${actor.fullName} mengajukan ${leaveType} untuk ${startDate} s.d. ${endDate}.`,
-      href: `/mentor/leaves/${leaveRow.id}`,
-      dedupKey: `leave_new:${leaveRow.id}`
-    });
+    await Promise.all(
+      leaveDates.map(async (d) => {
+        const dayRow = await ensureAttendanceDay(ctx, d);
+        await recalculateAttendanceDay(dayRow.id, ctx, nowUtc);
+      })
+    );
 
     const responseBody = {
       leaveRequestId: leaveRow.id,
@@ -227,16 +211,38 @@ export async function POST(request: NextRequest) {
       endDate
     };
 
-    if (idem) {
-      await saveIdempotencyResponse({
+    await Promise.all([
+      writeAuditLog({
         actorId: actor.id,
-        operation: "leaves:create",
-        key: idem.key,
-        requestHash: idem.requestHash,
-        statusCode: 201,
-        responseBody
-      });
-    }
+        action: "leave_requested",
+        targetType: "leave_request",
+        targetId: leaveRow.id,
+        metadataSafe: {
+          leaveType,
+          startDate,
+          endDate
+        }
+      }),
+      createSafeNotification({
+        userId: ctx.mentorId,
+        role: "mentor",
+        category: "leave_requested",
+        title: `Pengajuan ${leaveType} baru`,
+        bodySafe: `${actor.fullName} mengajukan ${leaveType} untuk ${startDate} s.d. ${endDate}.`,
+        href: `/mentor/leaves/${leaveRow.id}`,
+        dedupKey: `leave_new:${leaveRow.id}`
+      }),
+      idem
+        ? saveIdempotencyResponse({
+            actorId: actor.id,
+            operation: "leaves:create",
+            key: idem.key,
+            requestHash: idem.requestHash,
+            statusCode: 201,
+            responseBody
+          })
+        : Promise.resolve()
+    ]);
 
     return apiSuccess(responseBody, 201);
   } catch (err) {

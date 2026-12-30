@@ -5,8 +5,23 @@ import { apiError } from "./http";
 
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
+function canonicalizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeValue(item));
+  }
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      sorted[key] = canonicalizeValue(record[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 export function hashRequestPayload(payload: unknown): string {
-  const normalized = JSON.stringify(payload, Object.keys(payload as Record<string, unknown>).sort());
+  const normalized = JSON.stringify(canonicalizeValue(payload));
   return crypto.createHash("sha256").update(normalized).digest("hex");
 }
 

@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
+import { getOrLoadWithCache, invalidateCacheByPrefix } from "@/lib/server/server-cache";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
 
@@ -21,24 +22,33 @@ export async function GET(request: NextRequest) {
   if ("response" in auth) {
     return auth.response;
   }
-  const { actor } = auth;
-  const db = getSupabaseAdmin();
   const roleFilter = new URL(request.url).searchParams.get("role");
+  const cacheKey = `admin:users:${roleFilter || "all"}`;
 
-  let query = db
-    .from("profiles")
-    .select("id, full_name, email, role, unit_id, intern_code, is_active, created_at")
-    .order("created_at", { ascending: false });
+  const result = await getOrLoadWithCache({
+    key: cacheKey,
+    ttlMs: 15_000,
+    shouldCache: (val) => val.error === null,
+    loader: async () => {
+      const db = getSupabaseAdmin();
+      let query = db
+        .from("profiles")
+        .select("id, full_name, email, role, unit_id, intern_code, is_active, created_at")
+        .order("created_at", { ascending: false });
 
-  if (roleFilter) {
-    query = query.eq("role", roleFilter);
+      if (roleFilter) {
+        query = query.eq("role", roleFilter);
+      }
+
+      const { data, error } = await query;
+      return { items: data ?? [], error: error?.message ?? null };
+    }
+  });
+
+  if (result.error) {
+    return apiError(500, "USERS_FETCH_FAILED", result.error);
   }
-
-  const { data, error } = await query;
-  if (error) {
-    return apiError(500, "USERS_FETCH_FAILED", error.message);
-  }
-  return apiSuccess({ items: data ?? [] });
+  return apiSuccess({ items: result.items });
 }
 
 export async function POST(request: NextRequest) {
@@ -102,6 +112,9 @@ export async function POST(request: NextRequest) {
     const status = profErr?.code === "23505" ? 409 : 500;
     return apiError(status, "PROFILE_CREATE_FAILED", profErr?.message ?? "Gagal menyimpan profil.");
   }
+
+  invalidateCacheByPrefix("admin:users:");
+  invalidateCacheByPrefix("admin:internships:");
 
   await writeAuditLog({
     actorId: actor.id,
