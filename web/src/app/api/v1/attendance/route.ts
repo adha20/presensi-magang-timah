@@ -30,7 +30,7 @@ export async function GET(request: NextRequest) {
   let internQuery = db
     .from("internships")
     .select(
-      "id, intern_id, mentor_id, unit_id, start_date, end_date, intern:profiles!internships_intern_id_fkey(id, full_name, intern_code), mentor:profiles!internships_mentor_id_fkey(id, full_name), unit:units(id, name, count_approved_leave_in_denominator)"
+      "id, intern_id, mentor_id, unit_id, base_location_id, start_date, end_date, intern:profiles!internships_intern_id_fkey(id, full_name, intern_code), mentor:profiles!internships_mentor_id_fkey(id, full_name), unit:units(id, name, count_approved_leave_in_denominator), base_location:locations(id, name, latitude, longitude, radius_meters)"
     );
 
   if (actor.role === "intern") {
@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
     .from("attendance_days")
     .select(
       `
-      id, internship_id, work_date_wib, daily_status, late_minutes, is_corrected, location_snapshot_id, effective_in_event_id, effective_out_event_id,
+      id, internship_id, work_date_wib, daily_status, late_minutes, is_corrected, location_snapshot_id, location_snapshot_name, location_snapshot_lat, location_snapshot_lng, location_snapshot_radius, effective_in_event_id, effective_out_event_id,
       daily_logs(*, log_comments(*, mentor:profiles(full_name)))
     `
     )
