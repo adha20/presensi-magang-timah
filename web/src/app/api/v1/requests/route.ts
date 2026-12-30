@@ -242,28 +242,6 @@ export async function POST(request: NextRequest) {
   }
 
   const recalc = await recalculateAttendanceDay(dayRow.id, ctx, nowUtc);
-  await writeAuditLog({
-    actorId: actor.id,
-    action: "correction_requested",
-    targetType: "review_request",
-    targetId: reqRow.id,
-    metadataSafe: {
-      workDateWib: input.date,
-      requestType: input.type,
-      reasonCategory: input.reasonCategory
-    }
-  });
-
-  await createSafeNotification({
-    userId: ctx.mentorId,
-    role: "mentor",
-    category: "correction_requested",
-    title: `Koreksi ${input.type === "in" ? "masuk" : "pulang"} baru`,
-    bodySafe: `${actor.fullName} mengajukan koreksi untuk ${input.date}.`,
-    href: `/mentor/reviews/${reqRow.id}`,
-    dedupKey: `review_new:${reqRow.id}`
-  });
-
   const responseBody = {
     requestId: reqRow.id,
     status: reqRow.status,
@@ -271,16 +249,38 @@ export async function POST(request: NextRequest) {
     deadlineWib: deadlineCheck.deadlineWib
   };
 
-  if (idem) {
-    await saveIdempotencyResponse({
+  await Promise.all([
+    writeAuditLog({
       actorId: actor.id,
-      operation: "requests:create",
-      key: idem.key,
-      requestHash: idem.requestHash,
-      statusCode: 201,
-      responseBody
-    });
-  }
+      action: "correction_requested",
+      targetType: "review_request",
+      targetId: reqRow.id,
+      metadataSafe: {
+        workDateWib: input.date,
+        requestType: input.type,
+        reasonCategory: input.reasonCategory
+      }
+    }),
+    createSafeNotification({
+      userId: ctx.mentorId,
+      role: "mentor",
+      category: "correction_requested",
+      title: `Koreksi ${input.type === "in" ? "masuk" : "pulang"} baru`,
+      bodySafe: `${actor.fullName} mengajukan koreksi untuk ${input.date}.`,
+      href: `/mentor/reviews/${reqRow.id}`,
+      dedupKey: `review_new:${reqRow.id}`
+    }),
+    idem
+      ? saveIdempotencyResponse({
+          actorId: actor.id,
+          operation: "requests:create",
+          key: idem.key,
+          requestHash: idem.requestHash,
+          statusCode: 201,
+          responseBody
+        })
+      : Promise.resolve()
+  ]);
 
   return apiSuccess(responseBody, 201);
 }

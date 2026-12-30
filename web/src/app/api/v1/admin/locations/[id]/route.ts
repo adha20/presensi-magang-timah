@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
+import { invalidateCacheByPrefix } from "@/lib/server/server-cache";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
 
@@ -69,6 +70,8 @@ export async function PATCH(
     return apiError(422, "LOCATION_UPDATE_FAILED", error?.message ?? "Gagal memperbarui lokasi.");
   }
 
+  invalidateCacheByPrefix("admin:locations:");
+
   await writeAuditLog({
     actorId: auth.actor.id,
     action: "admin_location_updated",
@@ -118,6 +121,8 @@ export async function DELETE(
     const status = error.code === "23503" ? 409 : 422;
     return apiError(status, "LOCATION_DELETE_FAILED", error.message);
   }
+
+  invalidateCacheByPrefix("admin:locations:");
 
   await writeAuditLog({
     actorId: auth.actor.id,

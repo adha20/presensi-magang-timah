@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
+import { invalidateCacheByPrefix } from "@/lib/server/server-cache";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
 
@@ -34,6 +35,8 @@ export async function DELETE(
   if (error) {
     return apiError(500, "ASSIGNMENT_DELETE_FAILED", error.message);
   }
+
+  invalidateCacheByPrefix("admin:assignments:");
 
   await writeAuditLog({
     actorId: auth.actor.id,

@@ -1,4 +1,5 @@
 import base64
+from contextlib import asynccontextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -26,9 +27,43 @@ def _load_local_env() -> None:
 
 _load_local_env()
 
+_http_client: Optional[httpx.AsyncClient] = None
+
+
+def _build_http_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(15.0, connect=5.0),
+        limits=httpx.Limits(
+            max_keepalive_connections=20,
+            max_connections=50,
+            keepalive_expiry=60.0,
+        ),
+    )
+
+
+async def _get_http_client() -> httpx.AsyncClient:
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = _build_http_client()
+    return _http_client
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    global _http_client
+    _http_client = _build_http_client()
+    try:
+        yield
+    finally:
+        if _http_client is not None and not _http_client.is_closed:
+            await _http_client.aclose()
+            _http_client = None
+
+
 app = FastAPI(
     title="PT TIMAH Presensi Face Verification Service (P2)",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 FACEPP_BASE_URL = os.getenv(
@@ -117,16 +152,16 @@ async def enroll_face(
             "reason": "FACEPP_API_KEY belum diisi; template disimpan dalam mode simulasi aman.",
         }
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(
-            f"{FACEPP_BASE_URL}/detect",
-            data={
-                "api_key": FACEPP_API_KEY,
-                "api_secret": FACEPP_API_SECRET,
-                "return_attributes": "facequality,blur,headpose",
-            },
-            files={"image_file": (f"enroll_{intern_id}.jpg", raw_bytes, "image/jpeg")},
-        )
+    client = await _get_http_client()
+    resp = await client.post(
+        f"{FACEPP_BASE_URL}/detect",
+        data={
+            "api_key": FACEPP_API_KEY,
+            "api_secret": FACEPP_API_SECRET,
+            "return_attributes": "facequality,blur,headpose",
+        },
+        files={"image_file": (f"enroll_{intern_id}.jpg", raw_bytes, "image/jpeg")},
+    )
 
     if resp.status_code != 200:
         raise HTTPException(
@@ -182,83 +217,83 @@ async def verify_face(
             "reason": "Kredensial Face++ belum dikonfigurasi; verifikasi diteruskan tanpa pemblokiran.",
         }
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        detect_resp = await client.post(
-            f"{FACEPP_BASE_URL}/detect",
-            data={
-                "api_key": FACEPP_API_KEY,
-                "api_secret": FACEPP_API_SECRET,
-                "return_attributes": "facequality,blur,headpose",
-            },
-            files={"image_file": ("verify.jpg", raw_bytes, "image/jpeg")},
-        )
+    client = await _get_http_client()
+    detect_resp = await client.post(
+        f"{FACEPP_BASE_URL}/detect",
+        data={
+            "api_key": FACEPP_API_KEY,
+            "api_secret": FACEPP_API_SECRET,
+            "return_attributes": "facequality,blur,headpose",
+        },
+        files={"image_file": ("verify.jpg", raw_bytes, "image/jpeg")},
+    )
 
-        if detect_resp.status_code != 200:
-            return {
-                "provider": "fastapi_facepp",
-                "decision": "service_unavailable",
-                "matchConfidence": None,
-                "livenessScore": None,
-                "isLive": None,
-                "thresholdUsed": FACE_MATCH_THRESHOLD,
-                "reason": f"Face++ /detect gagal ({detect_resp.status_code}).",
-            }
-
-        faces = detect_resp.json().get("faces", [])
-        if len(faces) != 1:
-            return {
-                "provider": "fastapi_facepp",
-                "decision": "pending_review",
-                "matchConfidence": 0.0,
-                "livenessScore": 0.0,
-                "isLive": False,
-                "thresholdUsed": FACE_MATCH_THRESHOLD,
-                "reason": (
-                    "Wajah tidak terdeteksi jelas saat presensi."
-                    if len(faces) == 0
-                    else "Terdeteksi lebih dari satu wajah saat presensi."
-                ),
-            }
-
-        attrs = faces[0].get("attributes", {})
-        sample_token = faces[0].get("face_token")
-        liveness_score = _compute_liveness_heuristic(attrs)
-        is_live = liveness_score >= FACE_LIVENESS_THRESHOLD
-
-        compare_resp = await client.post(
-            f"{FACEPP_BASE_URL}/compare",
-            data={
-                "api_key": FACEPP_API_KEY,
-                "api_secret": FACEPP_API_SECRET,
-                "face_token1": enrolled_face_token,
-                "face_token2": sample_token,
-            },
-        )
-
-        if compare_resp.status_code != 200:
-            return {
-                "provider": "fastapi_facepp",
-                "decision": "service_unavailable",
-                "matchConfidence": None,
-                "livenessScore": liveness_score,
-                "isLive": is_live,
-                "thresholdUsed": FACE_MATCH_THRESHOLD,
-                "reason": f"Face++ /compare gagal ({compare_resp.status_code}).",
-            }
-
-        confidence = float(compare_resp.json().get("confidence", 0.0))
-        matched = confidence >= FACE_MATCH_THRESHOLD and is_live
-
+    if detect_resp.status_code != 200:
         return {
             "provider": "fastapi_facepp",
-            "decision": "passed" if matched else "pending_review",
-            "matchConfidence": round(confidence, 2),
+            "decision": "service_unavailable",
+            "matchConfidence": None,
+            "livenessScore": None,
+            "isLive": None,
+            "thresholdUsed": FACE_MATCH_THRESHOLD,
+            "reason": f"Face++ /detect gagal ({detect_resp.status_code}).",
+        }
+
+    faces = detect_resp.json().get("faces", [])
+    if len(faces) != 1:
+        return {
+            "provider": "fastapi_facepp",
+            "decision": "pending_review",
+            "matchConfidence": 0.0,
+            "livenessScore": 0.0,
+            "isLive": False,
+            "thresholdUsed": FACE_MATCH_THRESHOLD,
+            "reason": (
+                "Wajah tidak terdeteksi jelas saat presensi."
+                if len(faces) == 0
+                else "Terdeteksi lebih dari satu wajah saat presensi."
+            ),
+        }
+
+    attrs = faces[0].get("attributes", {})
+    sample_token = faces[0].get("face_token")
+    liveness_score = _compute_liveness_heuristic(attrs)
+    is_live = liveness_score >= FACE_LIVENESS_THRESHOLD
+
+    compare_resp = await client.post(
+        f"{FACEPP_BASE_URL}/compare",
+        data={
+            "api_key": FACEPP_API_KEY,
+            "api_secret": FACEPP_API_SECRET,
+            "face_token1": enrolled_face_token,
+            "face_token2": sample_token,
+        },
+    )
+
+    if compare_resp.status_code != 200:
+        return {
+            "provider": "fastapi_facepp",
+            "decision": "service_unavailable",
+            "matchConfidence": None,
             "livenessScore": liveness_score,
             "isLive": is_live,
             "thresholdUsed": FACE_MATCH_THRESHOLD,
-            "reason": (
-                "Verifikasi wajah 1:1 dan kualitas keaktifan lulus."
-                if matched
-                else f"Skor kemiripan/liveness perlu tinjauan Mentor (match={confidence:.1f}, liveness={liveness_score:.1f})."
-            ),
+            "reason": f"Face++ /compare gagal ({compare_resp.status_code}).",
         }
+
+    confidence = float(compare_resp.json().get("confidence", 0.0))
+    matched = confidence >= FACE_MATCH_THRESHOLD and is_live
+
+    return {
+        "provider": "fastapi_facepp",
+        "decision": "passed" if matched else "pending_review",
+        "matchConfidence": round(confidence, 2),
+        "livenessScore": liveness_score,
+        "isLive": is_live,
+        "thresholdUsed": FACE_MATCH_THRESHOLD,
+        "reason": (
+            "Verifikasi wajah 1:1 dan kualitas keaktifan lulus."
+            if matched
+            else f"Skor kemiripan/liveness perlu tinjauan Mentor (match={confidence:.1f}, liveness={liveness_score:.1f})."
+        ),
+    }

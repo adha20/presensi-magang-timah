@@ -38,10 +38,10 @@ export async function GET(request: NextRequest) {
     .select(
       `
       *,
-      attendance_day:attendance_days(id, work_date_wib, daily_status, location_snapshot_name, location_snapshot_radius),
+      attendance_day:attendance_days(id, work_date_wib, daily_status, location_snapshot_id, location_snapshot_name, location_snapshot_lat, location_snapshot_lng, location_snapshot_radius),
       attendance_event:attendance_events(id, source, evidence_id, distance_m, accuracy_m, is_mock_gps, server_time_utc, claimed_time_utc),
       reviewer:profiles!reviewer_id(full_name),
-      internship:internships(intern_id, mentor_id, intern:profiles!internships_intern_id_fkey(id, full_name, intern_code))
+      internship:internships(intern_id, mentor_id, base_location:locations(id, name, latitude, longitude, radius_meters), intern:profiles!internships_intern_id_fkey(id, full_name, intern_code))
     `
     )
     .in("internship_id", internshipIds)
@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
       *,
       evidence:evidence(id, mime_type, storage_key),
       reviewer:profiles!reviewer_id(full_name),
-      internship:internships(intern_id, mentor_id, base_location:locations(name), intern:profiles!internships_intern_id_fkey(id, full_name, intern_code))
+      internship:internships(intern_id, mentor_id, base_location:locations(id, name, latitude, longitude, radius_meters), intern:profiles!internships_intern_id_fkey(id, full_name, intern_code))
     `
     )
     .in("internship_id", internshipIds)

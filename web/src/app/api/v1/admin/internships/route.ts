@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
+import { getOrLoadWithCache, invalidateCacheByPrefix } from "@/lib/server/server-cache";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
 
@@ -19,22 +20,36 @@ export async function GET(request: NextRequest) {
   if ("response" in auth) {
     return auth.response;
   }
-  const db = getSupabaseAdmin();
-  let query = db
-    .from("internships")
-    .select(
-      "*, intern:profiles!internships_intern_id_fkey(id, full_name, intern_code, email, unit_id, is_active), mentor:profiles!internships_mentor_id_fkey(id, full_name, email, unit_id, is_active), unit:units(id, code, name), base_location:locations(id, name, radius_meters)"
-    )
-    .order("created_at", { ascending: false });
+  const cacheKey =
+    auth.actor.role === "mentor"
+      ? `admin:internships:mentor:${auth.actor.id}`
+      : "admin:internships:admin:all";
 
-  if (auth.actor.role === "mentor") {
-    query = query.eq("mentor_id", auth.actor.id);
+  const result = await getOrLoadWithCache({
+    key: cacheKey,
+    ttlMs: 15_000,
+    shouldCache: (val) => val.error === null,
+    loader: async () => {
+      const db = getSupabaseAdmin();
+      let query = db
+        .from("internships")
+        .select(
+          "*, intern:profiles!internships_intern_id_fkey(id, full_name, intern_code, email, unit_id, is_active), mentor:profiles!internships_mentor_id_fkey(id, full_name, email, unit_id, is_active), unit:units(id, code, name), base_location:locations(id, name, radius_meters)"
+        )
+        .order("created_at", { ascending: false });
+
+      if (auth.actor.role === "mentor") {
+        query = query.eq("mentor_id", auth.actor.id);
+      }
+      const { data, error } = await query;
+      return { items: data ?? [], error: error?.message ?? null };
+    }
+  });
+
+  if (result.error) {
+    return apiError(500, "INTERNSHIPS_FETCH_FAILED", result.error);
   }
-  const { data, error } = await query;
-  if (error) {
-    return apiError(500, "INTERNSHIPS_FETCH_FAILED", error.message);
-  }
-  return apiSuccess({ items: data ?? [] });
+  return apiSuccess({ items: result.items });
 }
 
 export async function POST(request: NextRequest) {
@@ -80,6 +95,8 @@ export async function POST(request: NextRequest) {
     const status = error?.code === "23505" ? 409 : 422;
     return apiError(status, "INTERNSHIP_CREATE_FAILED", error?.message ?? "Gagal menyimpan penempatan.");
   }
+
+  invalidateCacheByPrefix("admin:internships:");
 
   await writeAuditLog({
     actorId: auth.actor.id,

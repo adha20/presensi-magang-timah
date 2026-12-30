@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
+import { getOrLoadWithCache, invalidateCacheByPrefix } from "@/lib/server/server-cache";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
 import { parseTimeToSeconds } from "@/lib/domain/time-wib";
@@ -25,16 +26,29 @@ export async function GET(request: NextRequest) {
   if ("response" in auth) {
     return auth.response;
   }
-  const db = getSupabaseAdmin();
-  let query = db.from("schedules").select("*").order("day_of_week", { ascending: true });
-  if (auth.actor.role !== "admin" && auth.actor.unitId) {
-    query = query.eq("unit_id", auth.actor.unitId);
+  const cacheKey =
+    auth.actor.role !== "admin" && auth.actor.unitId
+      ? `admin:schedules:unit:${auth.actor.unitId}`
+      : "admin:schedules:all";
+
+  const result = await getOrLoadWithCache({
+    key: cacheKey,
+    ttlMs: 45_000,
+    shouldCache: (val) => val.error === null,
+    loader: async () => {
+      const db = getSupabaseAdmin();
+      let query = db.from("schedules").select("*").order("day_of_week", { ascending: true });
+      if (auth.actor.role !== "admin" && auth.actor.unitId) {
+        query = query.eq("unit_id", auth.actor.unitId);
+      }
+      const { data, error } = await query;
+      return { items: data ?? [], error: error?.message ?? null };
+    }
+  });
+  if (result.error) {
+    return apiError(500, "SCHEDULES_FETCH_FAILED", result.error);
   }
-  const { data, error } = await query;
-  if (error) {
-    return apiError(500, "SCHEDULES_FETCH_FAILED", error.message);
-  }
-  return apiSuccess({ items: data ?? [] });
+  return apiSuccess({ items: result.items });
 }
 
 export async function PATCH(request: NextRequest) {
@@ -105,6 +119,9 @@ export async function PATCH(request: NextRequest) {
   if (error) {
     return apiError(422, "SCHEDULES_SAVE_FAILED", error.message);
   }
+
+  invalidateCacheByPrefix("admin:schedules:");
+  invalidateCacheByPrefix("unit:ctx-meta:");
 
   await writeAuditLog({
     actorId: auth.actor.id,

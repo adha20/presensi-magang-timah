@@ -12,7 +12,39 @@ interface BucketEntry {
   hits: number[];
 }
 
-const buckets = new Map<string, BucketEntry>();
+const MAX_BUCKETS = 10_000;
+const GLOBAL_RATE_LIMIT_KEY = "__timah_rate_limit_buckets_v1__";
+
+function getBuckets(): Map<string, BucketEntry> {
+  const g = globalThis as unknown as Record<string, Map<string, BucketEntry> | undefined>;
+  if (!g[GLOBAL_RATE_LIMIT_KEY]) {
+    g[GLOBAL_RATE_LIMIT_KEY] = new Map<string, BucketEntry>();
+  }
+  return g[GLOBAL_RATE_LIMIT_KEY];
+}
+
+export function getRateLimitBucketCount(): number {
+  return getBuckets().size;
+}
+
+function pruneAndBoundBuckets(buckets: Map<string, BucketEntry>, cutoff: number): void {
+  if (buckets.size < MAX_BUCKETS) {
+    return;
+  }
+  for (const [k, entry] of buckets.entries()) {
+    const active = entry.hits.filter((ts) => ts > cutoff);
+    if (active.length === 0) {
+      buckets.delete(k);
+    } else {
+      entry.hits = active;
+    }
+  }
+  while (buckets.size >= MAX_BUCKETS) {
+    const oldestKey = buckets.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    buckets.delete(oldestKey);
+  }
+}
 
 export function getDefaultRateLimitMax(): number {
   const parsed = Number(process.env.RATE_LIMIT_MAX_PER_MIN || "60");
@@ -36,19 +68,26 @@ export function evaluateSlidingWindow(params: {
   windowMs: number;
   nowMs?: number;
 }): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
+  const buckets = getBuckets();
   const nowMs = params.nowMs ?? Date.now();
   const cutoff = nowMs - params.windowMs;
-  const entry = buckets.get(params.key) ?? { hits: [] };
+  const existing = buckets.get(params.key);
+  if (!existing) {
+    pruneAndBoundBuckets(buckets, cutoff);
+  }
+  const entry = existing ?? { hits: [] };
   entry.hits = entry.hits.filter((ts) => ts > cutoff);
 
   if (entry.hits.length >= params.maxRequests) {
     const oldest = entry.hits[0] ?? nowMs;
     const retryAfterSeconds = Math.max(1, Math.ceil((oldest + params.windowMs - nowMs) / 1000));
+    buckets.delete(params.key);
     buckets.set(params.key, entry);
     return { allowed: false, remaining: 0, retryAfterSeconds };
   }
 
   entry.hits.push(nowMs);
+  buckets.delete(params.key);
   buckets.set(params.key, entry);
   return {
     allowed: true,
@@ -58,7 +97,7 @@ export function evaluateSlidingWindow(params: {
 }
 
 export function resetRateLimitStore(): void {
-  buckets.clear();
+  getBuckets().clear();
 }
 
 export async function enforceRateLimit(params: {

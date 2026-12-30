@@ -385,6 +385,10 @@ export function AttendanceCaptureScreen() {
               radiusMeters={meToday?.location?.radiusMeters ?? 100}
               accuracyMeters={gpsSample?.accuracy ?? null}
               statusLabel={errorInfo?.message ?? "Lokasi di luar area atau akurasi kurang."}
+              targetLat={meToday?.location?.latitude ?? null}
+              targetLng={meToday?.location?.longitude ?? null}
+              userLat={gpsSample?.lat ?? null}
+              userLng={gpsSample?.lng ?? null}
               isDanger
             />
           </View>

@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { requireActor } from "@/lib/server/auth-guard";
+import { invalidateActorCache, requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
+import { invalidateCacheByPrefix } from "@/lib/server/server-cache";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
 
@@ -93,6 +94,10 @@ export async function PATCH(
     return apiError(status, "USER_UPDATE_FAILED", error?.message ?? "Pengguna tidak ditemukan.");
   }
 
+  invalidateActorCache(targetId);
+  invalidateCacheByPrefix("admin:users:");
+  invalidateCacheByPrefix("admin:internships:");
+
   await writeAuditLog({
     actorId: auth.actor.id,
     action: "admin_user_updated",
@@ -149,6 +154,10 @@ export async function DELETE(
   if (delAuthErr) {
     return apiError(422, "USER_DELETE_FAILED", delAuthErr.message);
   }
+
+  invalidateActorCache(targetId);
+  invalidateCacheByPrefix("admin:users:");
+  invalidateCacheByPrefix("admin:internships:");
 
   await writeAuditLog({
     actorId: auth.actor.id,

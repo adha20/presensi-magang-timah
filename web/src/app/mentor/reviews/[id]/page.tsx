@@ -169,7 +169,15 @@ export default function MentorReviewDetailPage() {
             </p>
             <RadiusMapIllustration
               radiusMeters={req.radiusMeters}
-              label={`Ilustrasi · Radius ${req.radiusMeters} m`}
+              lat={
+                req.lat ??
+                db.locations.find((l) => l.name === req.locationName)?.lat
+              }
+              lng={
+                req.lng ??
+                db.locations.find((l) => l.name === req.locationName)?.lng
+              }
+              label={`Radius ${req.radiusMeters} m`}
               showEdgeMarker={req.type === "gps_meragukan"}
               heightClass="h-[220px]"
             />

@@ -184,29 +184,30 @@ export async function POST(
   }
 
   const recalc = await recalculateAttendanceDay(dayRow.id, ctx, nowUtc);
-  await writeAuditLog({
-    actorId: actor.id,
-    action: "review_request_decided",
-    targetType: "review_request",
-    targetId: reviewId,
-    metadataSafe: {
-      decision: input.decision,
-      requestType: reqRow.request_type,
-      dailyStatusAfter: recalc.dailyStatus
-    }
-  });
-
-  await createSafeNotification({
-    userId: placementInfo.intern_id,
-    role: "intern",
-    category: "review_decided",
-    title:
-      input.decision === "approved"
-        ? "Koreksi / tinjauan presensi disetujui"
-        : "Koreksi / tinjauan presensi ditolak",
-    bodySafe: `Pengajuan ${reqRow.request_type === "in" ? "masuk" : "pulang"} tanggal ${dayRow.work_date_wib} telah diputus oleh Mentor.`,
-    dedupKey: `review_decided:${reviewId}:${updatedReq.version}`
-  });
+  await Promise.all([
+    writeAuditLog({
+      actorId: actor.id,
+      action: "review_request_decided",
+      targetType: "review_request",
+      targetId: reviewId,
+      metadataSafe: {
+        decision: input.decision,
+        requestType: reqRow.request_type,
+        dailyStatusAfter: recalc.dailyStatus
+      }
+    }),
+    createSafeNotification({
+      userId: placementInfo.intern_id,
+      role: "intern",
+      category: "review_decided",
+      title:
+        input.decision === "approved"
+          ? "Koreksi / tinjauan presensi disetujui"
+          : "Koreksi / tinjauan presensi ditolak",
+      bodySafe: `Pengajuan ${reqRow.request_type === "in" ? "masuk" : "pulang"} tanggal ${dayRow.work_date_wib} telah diputus oleh Mentor.`,
+      dedupKey: `review_decided:${reviewId}:${updatedReq.version}`
+    })
+  ]);
 
   return apiSuccess({
     reviewRequestId: reviewId,

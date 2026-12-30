@@ -127,26 +127,27 @@ export async function POST(request: NextRequest) {
     return apiError(500, "TASK_CREATE_FAILED", error?.message ?? "Gagal membuat penugasan.");
   }
 
-  await writeAuditLog({
-    actorId: actor.id,
-    action: "mentor_task_created",
-    targetType: "task",
-    targetId: created.id,
-    metadataSafe: {
-      internshipId: ip.id,
-      priority: input.priority,
-      dueDate: input.dueDate ?? null
-    }
-  });
-
-  await createSafeNotification({
-    userId: ip.intern_id,
-    role: "intern",
-    category: "task_assigned",
-    title: "Penugasan baru dari Mentor",
-    bodySafe: `Tugas "${input.title}" telah ditetapkan${input.dueDate ? ` (tenggat ${input.dueDate})` : ""}.`,
-    dedupKey: `task_assigned:${created.id}`
-  });
+  await Promise.all([
+    writeAuditLog({
+      actorId: actor.id,
+      action: "mentor_task_created",
+      targetType: "task",
+      targetId: created.id,
+      metadataSafe: {
+        internshipId: ip.id,
+        priority: input.priority,
+        dueDate: input.dueDate ?? null
+      }
+    }),
+    createSafeNotification({
+      userId: ip.intern_id,
+      role: "intern",
+      category: "task_assigned",
+      title: "Penugasan baru dari Mentor",
+      bodySafe: `Tugas "${input.title}" telah ditetapkan${input.dueDate ? ` (tenggat ${input.dueDate})` : ""}.`,
+      dedupKey: `task_assigned:${created.id}`
+    })
+  ]);
 
   return apiSuccess({ task: created }, 201);
 }

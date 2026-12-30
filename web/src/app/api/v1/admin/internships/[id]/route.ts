@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireActor } from "@/lib/server/auth-guard";
 import { apiError, apiSuccess } from "@/lib/server/http";
+import { invalidateCacheByPrefix } from "@/lib/server/server-cache";
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin";
 import { writeAuditLog } from "@/lib/server/audit";
 
@@ -91,6 +92,8 @@ export async function PATCH(
     ]);
     movedCases = (revCount ?? 0) + (leaveCount ?? 0);
   }
+
+  invalidateCacheByPrefix("admin:internships:");
 
   await writeAuditLog({
     actorId: auth.actor.id,
