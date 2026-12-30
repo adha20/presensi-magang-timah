@@ -199,6 +199,7 @@ export async function enrollFaceWithProvider(params: {
 export async function verifyFaceWithProvider(params: {
   photoBuffer: Buffer;
   enrolledFaceToken: string;
+  enrolledPhotoBuffer?: Buffer | null;
 }): Promise<FaceVerificationProviderResult> {
   const threshold = getFaceMatchThreshold();
   const fastapi = getFastApiConfig();
@@ -250,27 +251,58 @@ export async function verifyFaceWithProvider(params: {
 
   if (facepp.configured) {
     try {
-      const form = new FormData();
-      form.append("api_key", facepp.apiKey);
-      form.append("api_secret", facepp.apiSecret);
-      form.append("face_token1", params.enrolledFaceToken);
-      form.append(
-        "image_file2",
-        new Blob([new Uint8Array(params.photoBuffer)], { type: "image/jpeg" }),
-        "verify.jpg"
-      );
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12_000);
-      let res: Response;
-      try {
-        res = await fetch(`${facepp.baseUrl}/compare`, {
-          method: "POST",
-          body: form,
-          signal: controller.signal
-        });
-      } finally {
-        clearTimeout(timer);
+      const runCompare = async (usePhotoFallback: boolean) => {
+        const form = new FormData();
+        form.append("api_key", facepp.apiKey);
+        form.append("api_secret", facepp.apiSecret);
+        if (usePhotoFallback && params.enrolledPhotoBuffer) {
+          form.append(
+            "image_file1",
+            new Blob([new Uint8Array(params.enrolledPhotoBuffer)], { type: "image/jpeg" }),
+            "enroll.jpg"
+          );
+        } else {
+          form.append("face_token1", params.enrolledFaceToken);
+        }
+        form.append(
+          "image_file2",
+          new Blob([new Uint8Array(params.photoBuffer)], { type: "image/jpeg" }),
+          "verify.jpg"
+        );
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12_000);
+        try {
+          return await fetch(`${facepp.baseUrl}/compare`, {
+            method: "POST",
+            body: form,
+            signal: controller.signal
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      let res = await runCompare(false);
+      let errText = "";
+
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => null)) as { error_message?: string } | null;
+        errText = errJson?.error_message ?? "";
+
+        // Token /detect Face++ kedaluwarsa setelah 72 jam — fallback otomatis pakai foto pendaftaran tersimpan
+        if (
+          res.status === 400 &&
+          params.enrolledPhotoBuffer &&
+          (errText.includes("INVALID_FACE_TOKEN") || errText.includes("face_token1"))
+        ) {
+          res = await runCompare(true);
+          if (!res.ok) {
+            const retryErr = (await res.json().catch(() => null)) as { error_message?: string } | null;
+            errText = retryErr?.error_message ?? errText;
+          }
+        }
       }
+
       if (!res.ok) {
         return {
           provider: "facepp",
@@ -279,10 +311,25 @@ export async function verifyFaceWithProvider(params: {
           livenessScore: null,
           isLive: null,
           thresholdUsed: threshold,
-          reason: `Face++ /compare mengembalikan status HTTP ${res.status}; dialihkan ke tinjauan Mentor.`
+          reason: `Face++ /compare mengembalikan status HTTP ${res.status}${errText ? ` (${errText})` : ""}; dialihkan ke tinjauan Mentor.`
         };
       }
-      const data = (await res.json()) as { confidence?: number };
+      const data = (await res.json()) as {
+        confidence?: number;
+        faces1?: unknown[];
+        faces2?: unknown[];
+      };
+      if (Array.isArray(data.faces2) && data.faces2.length === 0) {
+        return {
+          provider: "facepp",
+          decision: "pending_review",
+          matchConfidence: 0,
+          livenessScore: null,
+          isLive: false,
+          thresholdUsed: threshold,
+          reason: "Wajah tidak terdeteksi jelas pada foto presensi. Pastikan wajah menghadap kamera dengan pencahayaan cukup."
+        };
+      }
       const confidence = Number(data.confidence ?? 0);
       const passed = confidence >= threshold;
       return {
@@ -294,7 +341,7 @@ export async function verifyFaceWithProvider(params: {
         thresholdUsed: threshold,
         reason: passed
           ? "Pencocokan wajah 1:1 Face++ lulus."
-          : `Skor kemiripan wajah (${confidence.toFixed(1)}) di bawah ambang (${threshold}); perlu tinjauan Mentor.`
+          : `Wajah tidak cocok dengan data terdaftar (skor ${confidence.toFixed(1)} < ambang ${threshold}).`
       };
     } catch {
       return {
