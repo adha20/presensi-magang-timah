@@ -272,6 +272,8 @@ export async function verifyFaceWithProvider(params: {
         clearTimeout(timer);
       }
       if (!res.ok) {
+        const errPayload = (await res.json().catch(() => null)) as { error_message?: string } | null;
+        const errDetail = errPayload?.error_message ? ` (${errPayload.error_message})` : "";
         return {
           provider: "facepp",
           decision: "service_unavailable",
@@ -279,7 +281,7 @@ export async function verifyFaceWithProvider(params: {
           livenessScore: null,
           isLive: null,
           thresholdUsed: threshold,
-          reason: `Face++ /compare mengembalikan status HTTP ${res.status}; dialihkan ke tinjauan Mentor.`
+          reason: `Face++ /compare mengembalikan status HTTP ${res.status}${errDetail}; dialihkan ke tinjauan Mentor.`
         };
       }
       const data = (await res.json()) as { confidence?: number };

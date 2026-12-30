@@ -150,9 +150,79 @@ export async function DELETE(
     }
   }
 
+  // Cek catatan historis pembimbing/pembuat tugas agar memberi pesan jelas sebelum hapus
+  const [{ count: commentCount }, { count: taskCount }, { count: evalCount }] = await Promise.all([
+    db.from("log_comments").select("id", { count: "exact", head: true }).eq("mentor_id", targetId),
+    db.from("tasks").select("id", { count: "exact", head: true }).eq("created_by", targetId),
+    db.from("final_evaluations").select("id", { count: "exact", head: true }).eq("mentor_id", targetId)
+  ]);
+  if ((commentCount ?? 0) > 0 || (taskCount ?? 0) > 0 || (evalCount ?? 0) > 0) {
+    return apiError(
+      409,
+      "USER_HAS_HISTORICAL_RECORDS",
+      "Akun ini memiliki riwayat komentar jurnal, tugas, atau evaluasi peserta. Gunakan tombol Edit untuk menonaktifkan akun."
+    );
+  }
+
+  // Bersihkan relasi anak & file bukti Storage milik akun target sebelum hapus dari auth.users
+  const [{ data: ownedEvidence }, { data: targetInternships }] = await Promise.all([
+    db.from("evidence").select("id, storage_bucket, storage_key").eq("owner_id", targetId),
+    db.from("internships").select("id").eq("intern_id", targetId)
+  ]);
+
+  const internshipIds = (targetInternships ?? []).map((row) => row.id as string);
+  if (internshipIds.length > 0) {
+    await db
+      .from("review_requests")
+      .update({ parent_request_id: null })
+      .in("internship_id", internshipIds);
+    await db.from("internships").delete().in("id", internshipIds);
+  }
+
+  await Promise.all([
+    db.from("review_requests").update({ reviewer_id: null }).eq("reviewer_id", targetId),
+    db.from("leave_requests").update({ reviewer_id: null }).eq("reviewer_id", targetId),
+    db.from("face_verification_logs").delete().eq("intern_id", targetId),
+    db.from("face_enrollments").delete().eq("intern_id", targetId),
+    db.from("face_enrollments").update({ enrolled_by: null }).eq("enrolled_by", targetId)
+  ]);
+
+  const evidenceRows = (ownedEvidence ?? []) as Array<{
+    id: string;
+    storage_bucket: string;
+    storage_key: string;
+  }>;
+  if (evidenceRows.length > 0) {
+    const { error: delEvErr } = await db
+      .from("evidence")
+      .delete()
+      .in(
+        "id",
+        evidenceRows.map((e) => e.id)
+      );
+    if (delEvErr) {
+      return apiError(422, "USER_DELETE_FAILED", `Gagal menghapus bukti milik pengguna: ${delEvErr.message}`);
+    }
+
+    const byBucket = new Map<string, string[]>();
+    for (const row of evidenceRows) {
+      const list = byBucket.get(row.storage_bucket) ?? [];
+      list.push(row.storage_key);
+      byBucket.set(row.storage_bucket, list);
+    }
+    await Promise.all(
+      Array.from(byBucket.entries()).map(([bucket, keys]) =>
+        db.storage.from(bucket).remove(keys).catch(() => null)
+      )
+    );
+  }
+
   const { error: delAuthErr } = await db.auth.admin.deleteUser(targetId);
   if (delAuthErr) {
-    return apiError(422, "USER_DELETE_FAILED", delAuthErr.message);
+    const hint = delAuthErr.message.toLowerCase().includes("database error")
+      ? " (Pastikan migrasi 006_user_delete_constraints.sql sudah dijalankan di Supabase SQL Editor agar audit_logs tidak memblokir penghapusan akun.)"
+      : "";
+    return apiError(422, "USER_DELETE_FAILED", `${delAuthErr.message}${hint}`);
   }
 
   invalidateActorCache(targetId);

@@ -262,11 +262,16 @@ export async function handleRegularAttendanceSubmission(
   let finalMessage = gpsResult.message;
   let faceVerifResult: FaceVerificationProviderResult | null = null;
 
-  if (isFaceVerificationEnabled() && gpsResult.outcome === "approved") {
+  if (isFaceVerificationEnabled()) {
+    const gpsAlreadyPendingReview = gpsResult.outcome === "pending_review";
     if (useNonBiometricFallback) {
       finalOutcome = "pending_review";
-      finalReasonCode = "NON_BIOMETRIC_FALLBACK_REVIEW";
-      finalMessage = "Peserta memilih jalur non-biometrik; diteruskan untuk tinjauan Mentor.";
+      finalReasonCode = gpsAlreadyPendingReview
+        ? `${gpsResult.reasonCode}_AND_NON_BIOMETRIC`
+        : "NON_BIOMETRIC_FALLBACK_REVIEW";
+      finalMessage = gpsAlreadyPendingReview
+        ? `${gpsResult.message} Selain itu: Peserta memilih jalur non-biometrik; diteruskan untuk tinjauan Mentor.`
+        : "Peserta memilih jalur non-biometrik; diteruskan untuk tinjauan Mentor.";
     } else {
       const { data: enrollment } = await db
         .from("face_enrollments")
@@ -280,16 +285,51 @@ export async function handleRegularAttendanceSubmission(
           photoBuffer: cleanJpeg.buffer,
           enrolledFaceToken: enrollment.face_token
         });
-        if (
-          faceVerifResult.decision === "pending_review" ||
-          faceVerifResult.decision === "service_unavailable"
-        ) {
+
+        // Bila wajah tidak cocok / tidak terdeteksi wajah jelas -> tolak keras HTTP 422
+        // (tidak mencatat presensi masuk/pulang, sehingga Mobile otomatis mengarahkan ke opsi "Ajukan koreksi ke mentor" atau foto ulang).
+        if (faceVerifResult.decision === "pending_review") {
+          await Promise.all([
+            db.from("face_verification_logs").insert({
+              attendance_event_id: null,
+              intern_id: actor.id,
+              provider: faceVerifResult.provider,
+              match_confidence: faceVerifResult.matchConfidence,
+              liveness_score: faceVerifResult.livenessScore,
+              is_live: faceVerifResult.isLive,
+              threshold_used: faceVerifResult.thresholdUsed,
+              decision: faceVerifResult.decision,
+              reason: faceVerifResult.reason
+            }),
+            writeAuditLog({
+              actorId: actor.id,
+              action:
+                eventType === "in"
+                  ? "attendance_in_rejected_face_mismatch"
+                  : "attendance_out_rejected_face_mismatch",
+              targetType: "internship",
+              targetId: ctx.id,
+              metadataSafe: {
+                workDateWib: todayWib,
+                provider: faceVerifResult.provider,
+                matchConfidence: faceVerifResult.matchConfidence,
+                thresholdUsed: faceVerifResult.thresholdUsed
+              }
+            })
+          ]);
+
+          return apiError(422, "FACE_MISMATCH", faceVerifResult.reason);
+        }
+
+        if (faceVerifResult.decision === "service_unavailable") {
+          const faceCode = "FACE_SERVICE_UNAVAILABLE_REVIEW";
           finalOutcome = "pending_review";
-          finalReasonCode =
-            faceVerifResult.decision === "service_unavailable"
-              ? "FACE_SERVICE_UNAVAILABLE_REVIEW"
-              : "FACE_VERIFICATION_REVIEW";
-          finalMessage = faceVerifResult.reason;
+          finalReasonCode = gpsAlreadyPendingReview
+            ? `${gpsResult.reasonCode}_AND_${faceCode}`
+            : faceCode;
+          finalMessage = gpsAlreadyPendingReview
+            ? `${gpsResult.message} Selain itu: ${faceVerifResult.reason}`
+            : faceVerifResult.reason;
         }
       }
     }
@@ -360,7 +400,7 @@ export async function handleRegularAttendanceSubmission(
           proposed_time_utc: nowUtc.toISOString(),
           reason_category: isMockGps
             ? "mock_gps"
-            : finalReasonCode.startsWith("FACE_") || finalReasonCode.startsWith("NON_BIOMETRIC")
+            : finalReasonCode.includes("FACE_") || finalReasonCode.includes("NON_BIOMETRIC")
             ? "face_verification"
             : "borderline_gps",
           reason_note: noteReason || finalMessage,
