@@ -227,7 +227,9 @@ export default function AdminLocationsPage() {
 
             <RadiusMapIllustration
               radiusMeters={selected.radiusMeters}
-              label={`Ilustrasi lokasi · ${selected.radiusMeters} m`}
+              lat={selected.lat}
+              lng={selected.lng}
+              label={`${selected.name} · ${selected.radiusMeters} m`}
               heightClass="h-[250px]"
             />
 

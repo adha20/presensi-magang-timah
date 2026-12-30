@@ -334,7 +334,10 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
         created_at: string;
         attendance_day?: {
           work_date_wib: string;
+          location_snapshot_id?: string | null;
           location_snapshot_name: string | null;
+          location_snapshot_lat?: number | null;
+          location_snapshot_lng?: number | null;
           location_snapshot_radius: number | null;
         } | null;
         attendance_event?: {
@@ -348,7 +351,17 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
           claimed_time_utc: string | null;
         } | null;
         reviewer?: { full_name?: string } | null;
-        internship?: { intern_id?: string; mentor_id?: string } | null;
+        internship?: {
+          intern_id?: string;
+          mentor_id?: string;
+          base_location?: {
+            id?: string;
+            name?: string;
+            latitude?: number | null;
+            longitude?: number | null;
+            radius_meters?: number | null;
+          } | null;
+        } | null;
       }>;
       leaveRequests: Array<{
         id: string;
@@ -595,8 +608,22 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
       date: r.attendance_day?.work_date_wib ?? subDt.date,
       type,
       typeLabel,
-      locationName: r.attendance_day?.location_snapshot_name ?? "Kantor Pusat",
-      radiusMeters: r.attendance_day?.location_snapshot_radius ?? 100,
+      locationName:
+        r.attendance_day?.location_snapshot_name ??
+        r.internship?.base_location?.name ??
+        "Kantor Pusat",
+      radiusMeters:
+        r.attendance_day?.location_snapshot_radius ??
+        r.internship?.base_location?.radius_meters ??
+        100,
+      lat:
+        r.attendance_day?.location_snapshot_lat ??
+        r.internship?.base_location?.latitude ??
+        undefined,
+      lng:
+        r.attendance_day?.location_snapshot_lng ??
+        r.internship?.base_location?.longitude ??
+        undefined,
       submittedAtWib: subDt.timeWib,
       proposedTime: toWibHHMM(r.proposed_time_utc) ?? undefined,
       originalTime: toWibHHMM(r.original_time_utc) ?? undefined,

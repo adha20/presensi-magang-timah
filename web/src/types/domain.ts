@@ -146,6 +146,8 @@ export interface ReviewRequest {
   typeLabel: string;
   locationName: string;
   radiusMeters: number;
+  lat?: number;
+  lng?: number;
   submittedAtWib: string; // "16.06"
   proposedTime?: string; // "07.55"
   originalTime?: string; // "08.20"

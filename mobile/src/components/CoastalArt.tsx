@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Path, Polygon, Rect } from "react-native-svg";
+import { WebView } from "react-native-webview";
 import { COLORS } from "@/theme/tokens";
 
 export function BrandLogo({ size = 28 }: { size?: number }) {
@@ -42,7 +43,105 @@ export function CoastalBangkaArt({ height = 220 }: { height?: number }) {
   );
 }
 
-/** Peta skematik radar geofencing untuk feedback radius */
+function buildMobileOsmHtml(params: {
+  targetLat: number;
+  targetLng: number;
+  radiusMeters: number;
+  userLat?: number | null;
+  userLng?: number | null;
+  dotColor: string;
+}) {
+  const safeRadius = Math.max(Number(params.radiusMeters) || 100, 10);
+  const hasUser =
+    typeof params.userLat === "number" &&
+    Number.isFinite(params.userLat) &&
+    typeof params.userLng === "number" &&
+    Number.isFinite(params.userLng);
+
+  const payload = JSON.stringify({
+    tLat: params.targetLat,
+    tLng: params.targetLng,
+    radius: safeRadius,
+    hasUser,
+    uLat: hasUser ? params.userLat : null,
+    uLng: hasUser ? params.userLng : null,
+    dotColor: params.dotColor
+  });
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #E6EEF5; overflow: hidden; }
+  .leaflet-control-attribution { font-size: 9px !important; background: rgba(255,255,255,0.75) !important; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function () {
+  var cfg = ${payload};
+  if (!window.L) {
+    if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage("fallback");
+    return;
+  }
+  var map = L.map("map", {
+    zoomControl: false,
+    attributionControl: true,
+    dragging: false,
+    touchZoom: false,
+    scrollWheelZoom: false,
+    doubleClickZoom: false
+  });
+  var tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: "© OSM"
+  });
+  tiles.addTo(map);
+  var circle = L.circle([cfg.tLat, cfg.tLng], {
+    radius: cfg.radius,
+    color: "#19265A",
+    weight: 1.6,
+    dashArray: "5 4",
+    fillColor: "#19265A",
+    fillOpacity: 0.12
+  }).addTo(map);
+  L.circleMarker([cfg.tLat, cfg.tLng], {
+    radius: 6,
+    color: "#FFFFFF",
+    weight: 2,
+    fillColor: "#19265A",
+    fillOpacity: 1
+  }).addTo(map);
+  var bounds = circle.getBounds();
+  if (cfg.hasUser && cfg.uLat !== null && cfg.uLng !== null) {
+    L.circleMarker([cfg.uLat, cfg.uLng], {
+      radius: 10,
+      stroke: false,
+      fillColor: cfg.dotColor,
+      fillOpacity: 0.25
+    }).addTo(map);
+    L.circleMarker([cfg.uLat, cfg.uLng], {
+      radius: 5,
+      color: "#FFFFFF",
+      weight: 1.8,
+      fillColor: cfg.dotColor,
+      fillOpacity: 1
+    }).addTo(map);
+    bounds.extend([cfg.uLat, cfg.uLng]);
+  }
+  map.fitBounds(bounds, { padding: [16, 16], maxZoom: 17, animate: false });
+})();
+</script>
+</body>
+</html>`;
+}
+
+/** Peta radius geofencing berbasis OpenStreetMap (dengan fallback skematik SVG jika offline) */
 export function RadiusRingCard({
   locationName,
   radiusMeters,
@@ -50,7 +149,11 @@ export function RadiusRingCard({
   accuracyMeters,
   statusLabel,
   isWarning,
-  isDanger
+  isDanger,
+  targetLat,
+  targetLng,
+  userLat,
+  userLng
 }: {
   locationName: string;
   radiusMeters: number;
@@ -59,7 +162,13 @@ export function RadiusRingCard({
   statusLabel: string;
   isWarning?: boolean;
   isDanger?: boolean;
+  targetLat?: number | null;
+  targetLng?: number | null;
+  userLat?: number | null;
+  userLng?: number | null;
 }) {
+  const [fallbackToSvg, setFallbackToSvg] = useState(false);
+
   const ratio =
     distanceMeters !== undefined && distanceMeters !== null && radiusMeters > 0
       ? Math.min(1.25, distanceMeters / radiusMeters)
@@ -70,29 +179,72 @@ export function RadiusRingCard({
   const badgeColor = isDanger ? COLORS.danger : isWarning ? COLORS.warning : COLORS.success;
   const dotColor = isDanger ? COLORS.danger : isWarning ? "#D97706" : COLORS.teal;
 
+  const hasTargetCoords =
+    typeof targetLat === "number" &&
+    Number.isFinite(targetLat) &&
+    typeof targetLng === "number" &&
+    Number.isFinite(targetLng);
+
+  const osmHtml = useMemo(() => {
+    if (!hasTargetCoords || targetLat == null || targetLng == null) {
+      return null;
+    }
+    return buildMobileOsmHtml({
+      targetLat,
+      targetLng,
+      radiusMeters,
+      userLat,
+      userLng,
+      dotColor
+    });
+  }, [hasTargetCoords, targetLat, targetLng, radiusMeters, userLat, userLng, dotColor]);
+
   return (
     <View style={styles.ringBox}>
-      <Svg width="100%" height={140} viewBox="0 0 320 140">
-        <Rect width="320" height="140" fill="#E6EEF5" />
-        <Path d="M0 32h320M0 84h320M65 0v140M175 0v140M265 0v140" stroke="#FFFFFF" strokeWidth="5" />
-        <Circle
-          cx="160"
-          cy="70"
-          r="48"
-          fill="rgba(25, 38, 90, 0.12)"
-          stroke={COLORS.navy}
-          strokeWidth="1.6"
-          strokeDasharray="5 4"
-        />
-        <Path d="M160 74c-6-8-10-13-10-18a10 10 0 1 1 20 0c0 5-4 10-10 18z" fill={COLORS.navy} />
-        <Circle cx="160" cy="56" r="3.5" fill="#FFFFFF" />
-        {distanceMeters !== undefined && distanceMeters !== null && (
-          <>
-            <Circle cx={dotX} cy={dotY} r="12" fill="rgba(217, 119, 6, 0.25)" />
-            <Circle cx={dotX} cy={dotY} r="5" fill={dotColor} stroke="#FFFFFF" strokeWidth="1.8" />
-          </>
-        )}
-      </Svg>
+      {osmHtml && !fallbackToSvg ? (
+        <View style={styles.mapFrame}>
+          <WebView
+            originWhitelist={["*"]}
+            source={{ html: osmHtml }}
+            style={styles.mapFrame}
+            javaScriptEnabled
+            domStorageEnabled
+            scrollEnabled={false}
+            bounces={false}
+            nestedScrollEnabled={false}
+            showsHorizontalScrollIndicator={false}
+            showsVerticalScrollIndicator={false}
+            onError={() => setFallbackToSvg(true)}
+            onMessage={(e) => {
+              if (e.nativeEvent.data === "fallback") {
+                setFallbackToSvg(true);
+              }
+            }}
+          />
+        </View>
+      ) : (
+        <Svg width="100%" height={140} viewBox="0 0 320 140">
+          <Rect width="320" height="140" fill="#E6EEF5" />
+          <Path d="M0 32h320M0 84h320M65 0v140M175 0v140M265 0v140" stroke="#FFFFFF" strokeWidth="5" />
+          <Circle
+            cx="160"
+            cy="70"
+            r="48"
+            fill="rgba(25, 38, 90, 0.12)"
+            stroke={COLORS.navy}
+            strokeWidth="1.6"
+            strokeDasharray="5 4"
+          />
+          <Path d="M160 74c-6-8-10-13-10-18a10 10 0 1 1 20 0c0 5-4 10-10 18z" fill={COLORS.navy} />
+          <Circle cx="160" cy="56" r="3.5" fill="#FFFFFF" />
+          {distanceMeters !== undefined && distanceMeters !== null && (
+            <>
+              <Circle cx={dotX} cy={dotY} r="12" fill="rgba(217, 119, 6, 0.25)" />
+              <Circle cx={dotX} cy={dotY} r="5" fill={dotColor} stroke="#FFFFFF" strokeWidth="1.8" />
+            </>
+          )}
+        </Svg>
+      )}
       <View style={styles.ringMeta}>
         <Text style={styles.ringTitle}>{locationName}</Text>
         <Text style={[styles.ringStatus, { color: badgeColor }]}>{statusLabel}</Text>
@@ -113,6 +265,11 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     overflow: "hidden",
     backgroundColor: COLORS.white
+  },
+  mapFrame: {
+    width: "100%",
+    height: 140,
+    backgroundColor: "#E6EEF5"
   },
   ringMeta: {
     padding: 14,
