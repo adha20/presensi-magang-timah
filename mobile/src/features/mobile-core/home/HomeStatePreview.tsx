@@ -1,6 +1,7 @@
 ﻿import React, { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { LocationSandbox } from "../capture/LocationSandbox";
 import { CameraSandbox } from "../capture/CameraSandbox";
 import { useNavigation } from "@react-navigation/native";
 import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
@@ -31,8 +32,8 @@ type Mode = keyof typeof options;
 export function HomeStatePreview({ children }: React.PropsWithChildren) {
   const navigation = useNavigation<BottomTabNavigationProp<MainTabParamList, "Beranda">>();
   const [mode, setMode] = useState<Mode>("live");
-  const [sandbox, setSandbox] = useState(false);
-  const close = () => { setSandbox(false); setVisible(false); };
+  const [sandbox, setSandbox] = useState<"camera" | "location" | null>(null);
+  const close = () => { setSandbox(null); setVisible(false); };
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const open = navigation.addListener("tabLongPress", () => {
@@ -40,7 +41,7 @@ export function HomeStatePreview({ children }: React.PropsWithChildren) {
     });
     const reset = navigation.addListener("blur", () => {
       setVisible(false);
-      setSandbox(false);
+      setSandbox(null);
       setMode("live");
     });
     return () => { open(); reset(); };
@@ -61,14 +62,17 @@ export function HomeStatePreview({ children }: React.PropsWithChildren) {
       {visible && (
         <Modal transparent visible statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
           {sandbox ? (
-            <SafeAreaProvider><CameraSandbox close={close} /></SafeAreaProvider>
+            <SafeAreaProvider>{sandbox === "camera" ? <CameraSandbox close={close} /> : <LocationSandbox close={close} />}</SafeAreaProvider>
           ) : (
             <View style={s.backdrop}>
               <View style={s.panel}>
                 <ScrollView>
                   <Text style={s.heading}>Home State Preview</Text>
-                  <Pressable accessibilityRole="button" style={s.option} onPress={() => setSandbox(true)}>
+                  <Pressable accessibilityRole="button" style={s.option} onPress={() => setSandbox("camera")}>
                     <Text style={s.label}>Uji Kamera & Preview Foto</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" style={s.option} onPress={() => setSandbox("location")}>
+                    <Text style={s.label}>Uji Lokasi Presensi</Text>
                   </Pressable>
                   <Text style={s.hint}>Uji kamera memakai kamera perangkat. Pilihan simulasi berikut hanya untuk tampilan.</Text>
                   {(Object.keys(options) as Mode[]).map(key => (

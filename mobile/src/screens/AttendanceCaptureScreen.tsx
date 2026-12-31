@@ -12,14 +12,14 @@ import { ApiHttpError, mobileApiFetch } from "@/lib/api";
 import type { RootStackParamList } from "@/navigation/types";
 import type { AttendanceListResponse, AttendanceSubmitResponse } from "@/types/api";
 import { COLORS } from "@/theme/tokens";
-import { OutlineButton, PrimaryButton } from "@/components/UiPrimitives";
-import { RadiusRingCard } from "@/components/CoastalArt";
+import { PrimaryButton } from "@/components/UiPrimitives";
+import { LocationNotice, LocationView } from "@/features/mobile-core/capture/LocationView";
 import { resolveEffectiveTimeLabel } from "@/utils/format";
 import { Action, CaptureNotice, CapturePage, PermissionPanel, s, type NoticeKind } from "@/features/mobile-core/capture/CaptureUi";
 import { useCapturePermission } from "@/features/mobile-core/capture/useCapturePermission";
 import { checkRecording, confirmed, gpsErrors } from "@/features/mobile-core/capture/rules";
 import { readPhoto } from "@/features/mobile-core/capture/photo";
-import { measureGps } from "@/features/mobile-core/capture/gps";
+import { locationMetrics, measureGps, sampleIssue } from "@/features/mobile-core/capture/gps";
 
 type Sample = Awaited<ReturnType<typeof measureGps>>;
 
@@ -72,9 +72,30 @@ export function AttendanceCaptureScreen() {
     setStep("camera");
   }
 
+  const office = meToday?.location ?? null;
+
+  async function freshSample(previous: Sample | null) {
+    let sample: Sample;
+    try {
+      sample = previous ?? await measureGps();
+    } catch (error) {
+      setGpsSample(null);
+      setStep("gps_failed");
+      throw error;
+    }
+    setGpsSample(sample);
+    const issue = sampleIssue(sample, office);
+    if (issue) {
+      setStep("gps_failed");
+      setErrorInfo({ code: issue, message: "" });
+      return null;
+    }
+    return sample;
+  }
+
   function reMeasureGps() {
     void run("Mengukur lokasi…", async () => {
-      setGpsSample(await measureGps());
+      if (!await freshSample(null)) return;
       attempt.current = null;
       setRetry(false);
       setStep("preview");
@@ -132,8 +153,8 @@ export function AttendanceCaptureScreen() {
       }
       if (!attempt.current) {
         setBusy("Mengambil lokasi…");
-        const gps = gpsSample ?? await measureGps();
-        setGpsSample(gps);
+        const gps = await freshSample(gpsSample);
+        if (!gps) return;
         attempt.current = { key: Crypto.randomUUID(), gps, date: meToday?.todayWib ?? "" };
       }
       const { gps, key } = attempt.current;
@@ -214,43 +235,16 @@ export function AttendanceCaptureScreen() {
   }
 
   if (step === "gps_failed") {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.scroll}>
-          <Text style={styles.title}>Lokasi perlu dicek ulang</Text>
-          <View style={{ marginBottom: 14 }}>
-            <RadiusRingCard
-              locationName={meToday?.location?.name ?? "Lokasi penempatan"}
-              radiusMeters={meToday?.location?.radiusMeters ?? 100}
-              accuracyMeters={gpsSample?.accuracy ?? null}
-              statusLabel={errorInfo?.message ?? "Lokasi di luar area atau akurasi kurang."}
-              targetLat={meToday?.location?.latitude ?? null}
-              targetLng={meToday?.location?.longitude ?? null}
-              userLat={gpsSample?.lat ?? null}
-              userLng={gpsSample?.lng ?? null}
-              isDanger
-            />
-          </View>
-          <PrimaryButton title="Ukur ulang lokasi" onPress={reMeasureGps} loading={!!busy} />
-          <OutlineButton
-            title="Ajukan koreksi ke mentor"
-            onPress={() =>
-              navigation.replace("CorrectionForm", {
-                prefillDate: meToday?.todayWib,
-                prefillType: mode,
-                prefillNote: errorInfo?.message
-              })
-            }
-            style={{ marginTop: 10 }}
-          />
-          <OutlineButton
-            title="Kembali ke beranda"
-            onPress={() => navigation.goBack()}
-            style={{ marginTop: 10 }}
-          />
-        </ScrollView>
-      </SafeAreaView>
-    );
+    const date = meToday?.todayWib;
+    const access = meToday?.internship.accessMode;
+    return <LocationView {...locationMetrics(office, gpsSample)} name={office?.name}
+      busy={!!busy} back={back} measure={reMeasureGps}
+      code={errorInfo?.code ?? "LOCAL"} message={errorInfo?.message}
+      correct={date && (access === "active" || access === "grace_period") ? () => {
+        if (!lock.current) navigation.replace("CorrectionForm", {
+          prefillDate: date, prefillType: mode, prefillNote: errorInfo?.message || undefined
+        });
+      } : undefined} />;
   }
 
   // step === "done"
@@ -260,7 +254,10 @@ export function AttendanceCaptureScreen() {
         <Text style={styles.title}>
           Presensi {mode === "in" ? "masuk" : "pulang"} tercatat
         </Text>
-        <Text style={styles.subtitle}>{result?.message}</Text>
+        {result?.validationStatus === "pending_review" &&
+        ["BORDERLINE_GPS", "MOCK_GPS_DETECTED"].includes(result.reasonCode)
+          ? <LocationNotice code={result.reasonCode} />
+          : <Text style={styles.subtitle}>{result?.message}</Text>}
 
         {result && (
           <View style={styles.summaryCard}>
