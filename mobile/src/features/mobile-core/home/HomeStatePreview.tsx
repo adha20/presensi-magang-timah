@@ -1,6 +1,7 @@
 ﻿import React, { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { ReceiptSandbox } from "../capture/ReceiptSandbox";
 import { LocationSandbox } from "../capture/LocationSandbox";
 import { CameraSandbox } from "../capture/CameraSandbox";
 import { useNavigation } from "@react-navigation/native";
@@ -32,7 +33,7 @@ type Mode = keyof typeof options;
 export function HomeStatePreview({ children }: React.PropsWithChildren) {
   const navigation = useNavigation<BottomTabNavigationProp<MainTabParamList, "Beranda">>();
   const [mode, setMode] = useState<Mode>("live");
-  const [sandbox, setSandbox] = useState<"camera" | "location" | null>(null);
+  const [sandbox, setSandbox] = useState<"camera" | "location" | "receipt" | null>(null);
   const close = () => { setSandbox(null); setVisible(false); };
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -62,7 +63,10 @@ export function HomeStatePreview({ children }: React.PropsWithChildren) {
       {visible && (
         <Modal transparent visible statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
           {sandbox ? (
-            <SafeAreaProvider>{sandbox === "camera" ? <CameraSandbox close={close} /> : <LocationSandbox close={close} />}</SafeAreaProvider>
+            <SafeAreaProvider>
+              {sandbox === "camera" ? <CameraSandbox close={close} /> :
+                sandbox === "receipt" ? <ReceiptSandbox close={close} /> : <LocationSandbox close={close} />}
+            </SafeAreaProvider>
           ) : (
             <View style={s.backdrop}>
               <View style={s.panel}>
@@ -73,6 +77,9 @@ export function HomeStatePreview({ children }: React.PropsWithChildren) {
                   </Pressable>
                   <Pressable accessibilityRole="button" style={s.option} onPress={() => setSandbox("location")}>
                     <Text style={s.label}>Uji Lokasi Presensi</Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" style={s.option} onPress={() => setSandbox("receipt")}>
+                    <Text style={s.label}>Uji Bukti Presensi</Text>
                   </Pressable>
                   <Text style={s.hint}>Uji kamera memakai kamera perangkat. Pilihan simulasi berikut hanya untuk tampilan.</Text>
                   {(Object.keys(options) as Mode[]).map(key => (

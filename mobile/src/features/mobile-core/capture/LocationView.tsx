@@ -67,10 +67,10 @@ function MapArt({ name, code }: { name?: string; code: string }) {
 
 type Props = ReturnType<typeof locationMetrics> & {
   name?: string; code: string; message?: string; busy: boolean; back: () => void;
-  measure: () => void; correct?: () => void; preview?: boolean;
+  measure?: () => void; correct?: () => void; preview?: boolean; recorded?: string;
 };
 
-export function LocationView({ name, code, message, radius, distance, accuracy, busy, measure, correct, back, preview }: Props) {
+export function LocationView({ name, code, message, radius, distance, accuracy, busy, measure, correct, back, preview, recorded }: Props) {
   const values = [distance, radius, accuracy];
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: "white" }}>
@@ -80,10 +80,10 @@ export function LocationView({ name, code, message, radius, distance, accuracy, 
           <Pressable accessibilityRole="button" accessibilityLabel="Kembali" onPress={back} style={s.back}>
             <Svg width={22} height={22} viewBox="0 0 24 24"><Path d="M14 5l-7 7 7 7" stroke={navy} strokeWidth={1.8} fill="none" /></Svg>
           </Pressable>
-          <Text style={s.title}>Lokasi presensi</Text>
+          <Text style={s.title}>{recorded || "Lokasi presensi"}</Text>
         </View>
-        <LocationNotice code={busy ? "MEASURING" : code} message={message} />
-        <MapArt name={name} code={busy ? "MEASURING" : code} />
+        {!recorded && <LocationNotice code={busy ? "MEASURING" : code} message={message} />}
+        {(!recorded || name) && <MapArt name={name} code={busy ? "MEASURING" : code} />}
         <View style={s.table}>
           {["Jarak dari kantor", "Radius presensi", "Akurasi GPS"].map((label, i) => {
             const value = values[i];
@@ -96,7 +96,7 @@ export function LocationView({ name, code, message, radius, distance, accuracy, 
           })}
         </View>
         {preview && <Text style={s.preview}>Uji lokal · Tidak ada data yang dikirim</Text>}
-        <View style={s.actions}>
+        {!recorded && <View style={s.actions}>
           <Pressable accessibilityRole="button" disabled={busy} onPress={measure}
             style={({ pressed }) => [s.button, { backgroundColor: navy, opacity: pressed || busy ? 0.75 : 1 }]}>
             <Text style={[s.caption, { color: "white" }]}>{busy ? "Mengukur lokasi…" : "Ukur ulang"}</Text>
@@ -105,7 +105,7 @@ export function LocationView({ name, code, message, radius, distance, accuracy, 
             style={({ pressed }) => [s.button, { opacity: pressed || busy ? 0.65 : 1 }]}>
             <Text style={s.caption}>Ajukan koreksi</Text>
           </Pressable>}
-        </View>
+        </View>}
       </ScrollView>
     </SafeAreaView>
   );

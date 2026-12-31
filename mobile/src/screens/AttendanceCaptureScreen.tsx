@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ActivityIndicator, Text, View } from "react-native";
+import { AttendanceReceipt } from "@/features/mobile-core/capture/AttendanceReceipt";
 import { CameraStage, PhotoPreview, type Photo } from "@/features/mobile-core/capture/CameraStage";
 import { withDeadline } from "@/features/mobile-core/capture/deadline";
 import * as Crypto from "expo-crypto";
@@ -12,8 +12,8 @@ import { ApiHttpError, mobileApiFetch } from "@/lib/api";
 import type { RootStackParamList } from "@/navigation/types";
 import type { AttendanceListResponse, AttendanceSubmitResponse } from "@/types/api";
 import { COLORS } from "@/theme/tokens";
-import { PrimaryButton } from "@/components/UiPrimitives";
-import { LocationNotice, LocationView } from "@/features/mobile-core/capture/LocationView";
+import { receiptDate, recordedLocation, type ReceiptData } from "@/features/mobile-core/capture/receipt";
+import { LocationView } from "@/features/mobile-core/capture/LocationView";
 import { resolveEffectiveTimeLabel } from "@/utils/format";
 import { Action, CaptureNotice, CapturePage, PermissionPanel, s, type NoticeKind } from "@/features/mobile-core/capture/CaptureUi";
 import { useCapturePermission } from "@/features/mobile-core/capture/useCapturePermission";
@@ -33,7 +33,7 @@ export function AttendanceCaptureScreen() {
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [gpsSample, setGpsSample] = useState<Sample | null>(null);
-  const [result, setResult] = useState<AttendanceSubmitResponse | null>(null);
+  const [result, setResult] = useState<ReceiptData | null>(null);
   const [errorInfo, setErrorInfo] = useState<{ code: string; message: string } | null>(null);
   const [recordedTime, setRecordedTime] = useState<string>();
   const [notice, setNotice] = useState<NoticeKind | null>(null);
@@ -102,13 +102,17 @@ export function AttendanceCaptureScreen() {
     });
   }
 
+  function attendanceFor(date: string) {
+    return withDeadline(mobileApiFetch<AttendanceListResponse>(
+      "/api/v1/attendance?dateFrom=" + date + "&dateTo=" + date
+    ), 15000);
+  }
+
   async function showRecorded(date: string) {
     setNotice("received");
     if (!date) return;
     try {
-      const list = await withDeadline(mobileApiFetch<AttendanceListResponse>(
-        "/api/v1/attendance?dateFrom=" + date + "&dateTo=" + date
-      ), 15000);
+      const list = await attendanceFor(date);
       const day = list.items.find(item => item.work_date_wib === date);
       if (!day) return;
       const id = mode === "in" ? day.effective_in_event_id : day.effective_out_event_id;
@@ -173,7 +177,18 @@ export function AttendanceCaptureScreen() {
           setNotice("unknown");
           return;
         }
-        setResult(res);
+        const date = receiptDate(res.serverTimeUtc);
+        setResult({ ...res, date, name: meToday?.actor.fullName, accuracy: gps.accuracy, radius: null });
+        if (date) {
+          void attendanceFor(date).then(list => {
+            const snapshot = recordedLocation(list.items, res);
+            if (snapshot) setResult(current => current && ({
+              ...current, ...snapshot, accuracy: snapshot.accuracy ?? current.accuracy
+            }));
+          }).catch(() => {
+            // The receipt is confirmed even when the optional location lookup fails.
+          });
+        }
         setStep("done");
         void refreshToday();
       } catch (err) {
@@ -247,93 +262,5 @@ export function AttendanceCaptureScreen() {
       } : undefined} />;
   }
 
-  // step === "done"
-  return (
-    <SafeAreaView style={styles.safe}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={styles.title}>
-          Presensi {mode === "in" ? "masuk" : "pulang"} tercatat
-        </Text>
-        {result?.validationStatus === "pending_review" &&
-        ["BORDERLINE_GPS", "MOCK_GPS_DETECTED"].includes(result.reasonCode)
-          ? <LocationNotice code={result.reasonCode} />
-          : <Text style={styles.subtitle}>{result?.message}</Text>}
-
-        {result && (
-          <View style={styles.summaryCard}>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryKey}>Jam tercatat (WIB)</Text>
-              <Text style={styles.summaryVal}>{result.timeWib}</Text>
-            </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryKey}>Jarak Haversine</Text>
-              <Text style={styles.summaryVal}>{result.distanceMeters} m</Text>
-            </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryKey}>Status transaksi</Text>
-              <Text style={styles.summaryVal}>
-                {result.validationStatus === "approved" ? "Sah otomatis" : "Menunggu tinjauan Mentor"}
-              </Text>
-            </View>
-            {result.lateMinutes > 0 && (
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryKey}>Keterlambatan</Text>
-                <Text style={[styles.summaryVal, { color: COLORS.warning }]}>
-                  {result.lateMinutes} menit
-                </Text>
-              </View>
-            )}
-          </View>
-        )}
-
-        <PrimaryButton title="Kembali ke beranda" onPress={() => navigation.goBack()} />
-      </ScrollView>
-    </SafeAreaView>
-  );
+  return result ? <AttendanceReceipt data={result} home={back} /> : null;
 }
-
-const styles = StyleSheet.create({
-  safe: {
-    flex: 1,
-    backgroundColor: COLORS.white
-  },
-  scroll: {
-    padding: 20,
-    paddingBottom: 36
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: "700",
-    color: COLORS.textPrimary,
-    marginBottom: 6
-  },
-  subtitle: {
-    fontSize: 14,
-    color: COLORS.textSecondary,
-    lineHeight: 20,
-    marginBottom: 20
-  },
-  summaryCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 16,
-    gap: 10,
-    marginBottom: 22,
-    backgroundColor: COLORS.surface
-  },
-  summaryRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center"
-  },
-  summaryKey: {
-    fontSize: 13,
-    color: COLORS.textSecondary
-  },
-  summaryVal: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: COLORS.textPrimary
-  }
-});
