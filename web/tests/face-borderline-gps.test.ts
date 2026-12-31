@@ -281,4 +281,81 @@ describe("P2 Face Verification saat GPS Valid & Borderline", () => {
       matchConfidence: 91.5
     });
   });
+
+  it("menolak HTTP 422 bila thresholds['1e-5'] Face++ lebih tinggi dari confidence walau skor > 75", async () => {
+    const faceLogInserts: Record<string, unknown>[] = [];
+    const eventInserts: Record<string, unknown>[] = [];
+    setupCommonMocks({ failInsertList: eventInserts, faceLogs: faceLogInserts });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          confidence: 76.2,
+          thresholds: { "1e-3": 62.3, "1e-4": 69.1, "1e-5": 78.4 }
+        }),
+        { status: 200 }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const req = new NextRequest("http://localhost:3000/api/v1/attendance/in", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": "idem-face-strict-1e5"
+      },
+      body: JSON.stringify({
+        photoBase64: createMinimalValidJpegBase64(),
+        lat: -2.11452,
+        lng: 106.10941,
+        accuracy: 10,
+        sampled_at: new Date().toISOString(),
+        is_mock: false
+      })
+    });
+
+    const res = await handleRegularAttendanceSubmission(req, "in");
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.error.code).toBe("FACE_MISMATCH");
+    expect(eventInserts).toHaveLength(0);
+    expect(faceLogInserts[0]).toMatchObject({
+      decision: "pending_review",
+      threshold_used: 78.4
+    });
+  });
+
+  it("menolak HTTP 422 FACE_VERIFICATION_UNAVAILABLE bila Face++ gagal memverifikasi (tidak mencatat absen)", async () => {
+    const faceLogInserts: Record<string, unknown>[] = [];
+    const eventInserts: Record<string, unknown>[] = [];
+    setupCommonMocks({ failInsertList: eventInserts, faceLogs: faceLogInserts });
+
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ error_message: "CONCURRENCY_LIMIT_EXCEEDED" }), { status: 403 })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const req = new NextRequest("http://localhost:3000/api/v1/attendance/in", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": "idem-face-unavailable"
+      },
+      body: JSON.stringify({
+        photoBase64: createMinimalValidJpegBase64(),
+        lat: -2.11452,
+        lng: 106.10941,
+        accuracy: 10,
+        sampled_at: new Date().toISOString(),
+        is_mock: false
+      })
+    });
+
+    const res = await handleRegularAttendanceSubmission(req, "in");
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.error.code).toBe("FACE_VERIFICATION_UNAVAILABLE");
+    expect(eventInserts).toHaveLength(0);
+    expect(faceLogInserts[0]).toMatchObject({ decision: "service_unavailable" });
+  });
 });

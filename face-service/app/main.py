@@ -201,12 +201,14 @@ async def verify_face(
     enrolled_face_token: str = Form(...),
     photo: Optional[UploadFile] = File(default=None),
     photo_base64: Optional[str] = Form(default=None),
+    enrolled_photo: Optional[UploadFile] = File(default=None),
     x_face_service_secret: Optional[str] = Header(default=None),
 ):
     _check_secret(x_face_service_secret)
     raw_bytes = await _read_photo_bytes(photo, photo_base64)
+    enrolled_bytes = await enrolled_photo.read() if enrolled_photo is not None else b""
 
-    if not _has_facepp_keys() or enrolled_face_token.startswith("sim_"):
+    if not _has_facepp_keys() or (enrolled_face_token.startswith("sim_") and not enrolled_bytes):
         return {
             "provider": "simulation",
             "decision": "skipped_non_biometric",
@@ -260,15 +262,37 @@ async def verify_face(
     liveness_score = _compute_liveness_heuristic(attrs)
     is_live = liveness_score >= FACE_LIVENESS_THRESHOLD
 
+    use_enrolled_photo = bool(enrolled_bytes) and enrolled_face_token.startswith("sim_")
     compare_resp = await client.post(
         f"{FACEPP_BASE_URL}/compare",
         data={
             "api_key": FACEPP_API_KEY,
             "api_secret": FACEPP_API_SECRET,
-            "face_token1": enrolled_face_token,
+            **({} if use_enrolled_photo else {"face_token1": enrolled_face_token}),
             "face_token2": sample_token,
         },
+        files=(
+            {"image_file1": ("enroll.jpg", enrolled_bytes, "image/jpeg")}
+            if use_enrolled_photo
+            else None
+        ),
     )
+
+    if (
+        compare_resp.status_code == 400
+        and not use_enrolled_photo
+        and bool(enrolled_bytes)
+        and "INVALID_FACE_TOKEN" in compare_resp.text
+    ):
+        compare_resp = await client.post(
+            f"{FACEPP_BASE_URL}/compare",
+            data={
+                "api_key": FACEPP_API_KEY,
+                "api_secret": FACEPP_API_SECRET,
+                "face_token2": sample_token,
+            },
+            files={"image_file1": ("enroll.jpg", enrolled_bytes, "image/jpeg")},
+        )
 
     if compare_resp.status_code != 200:
         return {
@@ -281,8 +305,11 @@ async def verify_face(
             "reason": f"Face++ /compare gagal ({compare_resp.status_code}): {compare_resp.text[:250]}",
         }
 
-    confidence = float(compare_resp.json().get("confidence", 0.0))
-    matched = confidence >= FACE_MATCH_THRESHOLD and is_live
+    compare_json = compare_resp.json()
+    confidence = float(compare_json.get("confidence", 0.0))
+    strict_1e5 = float(compare_json.get("thresholds", {}).get("1e-5", 0.0) or 0.0)
+    effective_threshold = max(FACE_MATCH_THRESHOLD, strict_1e5)
+    matched = confidence >= effective_threshold and is_live
 
     return {
         "provider": "fastapi_facepp",
@@ -290,10 +317,10 @@ async def verify_face(
         "matchConfidence": round(confidence, 2),
         "livenessScore": liveness_score,
         "isLive": is_live,
-        "thresholdUsed": FACE_MATCH_THRESHOLD,
+        "thresholdUsed": round(effective_threshold, 2),
         "reason": (
             "Verifikasi wajah 1:1 dan kualitas keaktifan lulus."
             if matched
-            else f"Skor kemiripan/liveness perlu tinjauan Mentor (match={confidence:.1f}, liveness={liveness_score:.1f})."
+            else f"Wajah atau keaktifan tidak memenuhi syarat (skor={confidence:.1f} < {effective_threshold:.1f}, liveness={liveness_score:.1f})."
         ),
     }

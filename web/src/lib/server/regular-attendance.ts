@@ -281,84 +281,115 @@ export async function handleRegularAttendanceSubmission(
         .eq("status", "active")
         .maybeSingle();
 
-      if (enrollment?.face_token) {
-        faceVerifResult = await verifyFaceWithProvider({
-          photoBuffer: cleanJpeg.buffer,
-          enrolledFaceToken: enrollment.face_token
-        });
+      if (!enrollment?.face_token) {
+        return apiError(
+          422,
+          "FACE_ENROLLMENT_REQUIRED",
+          "Wajah Anda belum didaftarkan untuk verifikasi biometrik. Hubungi Admin untuk mendaftarkan wajah terlebih dahulu."
+        );
+      }
 
-        // Jika token Face++ kedaluwarsa (HTTP 400 INVALID_FACE_TOKEN), ulangi otomatis memakai foto pendaftaran tersimpan
-        if (
-          faceVerifResult.decision === "service_unavailable" &&
-          faceVerifResult.reason.includes("INVALID_FACE_TOKEN") &&
-          enrollment.evidence_id
-        ) {
-          const { data: enrolledEv } = await db
-            .from("evidence")
-            .select("storage_bucket, storage_key")
-            .eq("id", enrollment.evidence_id)
-            .maybeSingle();
-          if (enrolledEv?.storage_bucket && enrolledEv?.storage_key) {
-            const { data: downloaded } = await db.storage
-              .from(enrolledEv.storage_bucket)
-              .download(enrolledEv.storage_key);
-            if (downloaded) {
-              const enrolledPhotoBuffer = Buffer.from(await downloaded.arrayBuffer());
-              faceVerifResult = await verifyFaceWithProvider({
-                photoBuffer: cleanJpeg.buffer,
-                enrolledFaceToken: enrollment.face_token,
-                enrolledPhotoBuffer
-              });
-            }
-          }
+      const loadEnrolledPhoto = async (): Promise<Buffer | null> => {
+        if (!enrollment.evidence_id) return null;
+        const { data: enrolledEv } = await db
+          .from("evidence")
+          .select("storage_bucket, storage_key")
+          .eq("id", enrollment.evidence_id)
+          .maybeSingle();
+        if (!enrolledEv?.storage_bucket || !enrolledEv?.storage_key) return null;
+        const { data: downloaded } = await db.storage
+          .from(enrolledEv.storage_bucket)
+          .download(enrolledEv.storage_key);
+        return downloaded ? Buffer.from(await downloaded.arrayBuffer()) : null;
+      };
+
+      const isSimulationToken = enrollment.face_token.startsWith("sim_");
+      if (isSimulationToken && !enrollment.evidence_id) {
+        return apiError(
+          422,
+          "FACE_ENROLLMENT_REQUIRED",
+          "Pendaftaran wajah Anda masih dalam mode simulasi tanpa foto asli. Minta Admin mendaftarkan ulang foto wajah Anda."
+        );
+      }
+
+      const initialPhotoBuffer = isSimulationToken ? await loadEnrolledPhoto() : null;
+      if (isSimulationToken && !initialPhotoBuffer) {
+        return apiError(
+          422,
+          "FACE_ENROLLMENT_REQUIRED",
+          "Foto pendaftaran wajah tidak ditemukan di penyimpanan. Minta Admin mendaftarkan ulang wajah Anda."
+        );
+      }
+
+      faceVerifResult = await verifyFaceWithProvider({
+        photoBuffer: cleanJpeg.buffer,
+        enrolledFaceToken: enrollment.face_token,
+        enrolledPhotoBuffer: initialPhotoBuffer
+      });
+
+      // Bila token Face++ kedaluwarsa (HTTP 400 INVALID_FACE_TOKEN) atau layanan token gagal, ulangi memakai foto pendaftaran tersimpan
+      if (
+        !isSimulationToken &&
+        faceVerifResult.decision === "service_unavailable" &&
+        enrollment.evidence_id
+      ) {
+        const enrolledPhotoBuffer = await loadEnrolledPhoto();
+        if (enrolledPhotoBuffer) {
+          faceVerifResult = await verifyFaceWithProvider({
+            photoBuffer: cleanJpeg.buffer,
+            enrolledFaceToken: enrollment.face_token,
+            enrolledPhotoBuffer
+          });
         }
+      }
 
-        // Bila wajah tidak cocok / tidak terdeteksi wajah jelas -> tolak keras HTTP 422
-        // (tidak mencatat presensi masuk/pulang, sehingga Mobile otomatis mengarahkan ke opsi "Ajukan koreksi ke mentor" atau foto ulang).
-        if (faceVerifResult.decision === "pending_review") {
-          await Promise.all([
-            db.from("face_verification_logs").insert({
-              attendance_event_id: null,
-              intern_id: actor.id,
+      // Bila wajah tidak cocok, mode simulasi belum terkonfigurasi, atau verifikasi wajah gagal dipastikan -> tolak keras HTTP 422
+      if (
+        faceVerifResult.decision === "pending_review" ||
+        faceVerifResult.decision === "skipped_non_biometric" ||
+        faceVerifResult.decision === "service_unavailable"
+      ) {
+        const rejectionCode =
+          faceVerifResult.decision === "pending_review"
+            ? "FACE_MISMATCH"
+            : "FACE_VERIFICATION_UNAVAILABLE";
+        const auditAction =
+          faceVerifResult.decision === "pending_review"
+            ? eventType === "in"
+              ? "attendance_in_rejected_face_mismatch"
+              : "attendance_out_rejected_face_mismatch"
+            : eventType === "in"
+              ? "attendance_in_rejected_face_unavailable"
+              : "attendance_out_rejected_face_unavailable";
+
+        await Promise.all([
+          db.from("face_verification_logs").insert({
+            attendance_event_id: null,
+            intern_id: actor.id,
+            provider: faceVerifResult.provider,
+            match_confidence: faceVerifResult.matchConfidence,
+            liveness_score: faceVerifResult.livenessScore,
+            is_live: faceVerifResult.isLive,
+            threshold_used: faceVerifResult.thresholdUsed,
+            decision: faceVerifResult.decision,
+            reason: faceVerifResult.reason
+          }),
+          writeAuditLog({
+            actorId: actor.id,
+            action: auditAction,
+            targetType: "internship",
+            targetId: ctx.id,
+            metadataSafe: {
+              workDateWib: todayWib,
               provider: faceVerifResult.provider,
-              match_confidence: faceVerifResult.matchConfidence,
-              liveness_score: faceVerifResult.livenessScore,
-              is_live: faceVerifResult.isLive,
-              threshold_used: faceVerifResult.thresholdUsed,
               decision: faceVerifResult.decision,
-              reason: faceVerifResult.reason
-            }),
-            writeAuditLog({
-              actorId: actor.id,
-              action:
-                eventType === "in"
-                  ? "attendance_in_rejected_face_mismatch"
-                  : "attendance_out_rejected_face_mismatch",
-              targetType: "internship",
-              targetId: ctx.id,
-              metadataSafe: {
-                workDateWib: todayWib,
-                provider: faceVerifResult.provider,
-                matchConfidence: faceVerifResult.matchConfidence,
-                thresholdUsed: faceVerifResult.thresholdUsed
-              }
-            })
-          ]);
+              matchConfidence: faceVerifResult.matchConfidence,
+              thresholdUsed: faceVerifResult.thresholdUsed
+            }
+          })
+        ]);
 
-          return apiError(422, "FACE_MISMATCH", faceVerifResult.reason);
-        }
-
-        // Jika layanan Face++ sedang gangguan/tidak tersedia, alihkan ke tinjauan Mentor agar tidak memblokir peserta sah
-        if (faceVerifResult.decision === "service_unavailable") {
-          const faceCode = "FACE_SERVICE_UNAVAILABLE_REVIEW";
-          finalOutcome = "pending_review";
-          finalReasonCode = gpsAlreadyPendingReview
-            ? `${gpsResult.reasonCode}_AND_${faceCode}`
-            : faceCode;
-          finalMessage = gpsAlreadyPendingReview
-            ? `${gpsResult.message} Selain itu: ${faceVerifResult.reason}`
-            : faceVerifResult.reason;
-        }
+        return apiError(422, rejectionCode, faceVerifResult.reason);
       }
     }
   }

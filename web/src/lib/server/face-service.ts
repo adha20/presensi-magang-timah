@@ -205,7 +205,7 @@ export async function verifyFaceWithProvider(params: {
   const fastapi = getFastApiConfig();
   const facepp = getFacePpDirectConfig();
 
-  if (params.enrolledFaceToken.startsWith("sim_")) {
+  if (params.enrolledFaceToken.startsWith("sim_") && !params.enrolledPhotoBuffer) {
     return {
       provider: "simulation",
       decision: "skipped_non_biometric",
@@ -226,6 +226,13 @@ export async function verifyFaceWithProvider(params: {
         new Blob([new Uint8Array(params.photoBuffer)], { type: "image/jpeg" }),
         "verify.jpg"
       );
+      if (params.enrolledPhotoBuffer) {
+        form.append(
+          "enrolled_photo",
+          new Blob([new Uint8Array(params.enrolledPhotoBuffer)], { type: "image/jpeg" }),
+          "enroll.jpg"
+        );
+      }
       const headers: Record<string, string> = {};
       if (fastapi.secret) headers["X-Face-Service-Secret"] = fastapi.secret;
 
@@ -239,7 +246,15 @@ export async function verifyFaceWithProvider(params: {
           signal: controller.signal
         });
         if (res.ok) {
-          return (await res.json()) as FaceVerificationProviderResult;
+          const fastapiResult = (await res.json()) as FaceVerificationProviderResult;
+          // Jika FastAPI merespons service_unavailable atau simulation sementara Face++ direct siap, lanjutkan fallback ke Face++ direct
+          const shouldFallbackDirect =
+            facepp.configured &&
+            (fastapiResult.decision === "service_unavailable" ||
+              fastapiResult.decision === "skipped_non_biometric");
+          if (!shouldFallbackDirect) {
+            return fastapiResult;
+          }
         }
       } finally {
         clearTimeout(timer);
@@ -282,7 +297,7 @@ export async function verifyFaceWithProvider(params: {
         }
       };
 
-      let res = await runCompare(false);
+      let res = await runCompare(Boolean(params.enrolledPhotoBuffer && params.enrolledFaceToken.startsWith("sim_")));
       let errText = "";
 
       if (!res.ok) {
@@ -316,6 +331,7 @@ export async function verifyFaceWithProvider(params: {
       }
       const data = (await res.json()) as {
         confidence?: number;
+        thresholds?: { "1e-3"?: number; "1e-4"?: number; "1e-5"?: number };
         faces1?: unknown[];
         faces2?: unknown[];
       };
@@ -331,17 +347,21 @@ export async function verifyFaceWithProvider(params: {
         };
       }
       const confidence = Number(data.confidence ?? 0);
-      const passed = confidence >= threshold;
+      const strict1e5 = Number(data.thresholds?.["1e-5"] ?? 0);
+      const effectiveThreshold = Number.isFinite(strict1e5)
+        ? Math.round(Math.max(threshold, strict1e5) * 100) / 100
+        : threshold;
+      const passed = confidence >= effectiveThreshold;
       return {
         provider: "facepp",
         decision: passed ? "passed" : "pending_review",
         matchConfidence: Math.round(confidence * 100) / 100,
         livenessScore: null,
         isLive: null,
-        thresholdUsed: threshold,
+        thresholdUsed: effectiveThreshold,
         reason: passed
           ? "Pencocokan wajah 1:1 Face++ lulus."
-          : `Wajah tidak cocok dengan data terdaftar (skor ${confidence.toFixed(1)} < ambang ${threshold}).`
+          : `Wajah tidak cocok dengan data terdaftar (skor ${confidence.toFixed(1)} < ambang ${effectiveThreshold}).`
       };
     } catch {
       return {
