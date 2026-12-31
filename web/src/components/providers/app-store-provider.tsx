@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import {
+  apiDownloadResponse,
   apiRequest,
   ApiClientError,
   EMPTY_DB_STATE,
@@ -173,6 +174,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [loadingData, setLoadingData] = useState(false);
   const [activeMutations, setActiveMutations] = useState(0);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
+  const lastSyncMsRef = React.useRef<number>(0);
+  const inFlightHydrationRef = React.useRef<Promise<ServerMePayload | null> | null>(null);
 
   const runMutation = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
     setActiveMutations((c) => c + 1);
@@ -185,38 +188,56 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const isProcessing = activeMutations > 0;
 
-  const hydrateFromServer = useCallback(async (): Promise<ServerMePayload | null> => {
-    try {
-      setLoadingData(true);
-      const me = await apiRequest<ServerMePayload>("/api/v1/me");
-      if (me.actor.role === "intern") {
-        await signOutSupabase();
-        setSession(null);
-        setDb(EMPTY_DB_STATE);
-        return null;
+  const hydrateFromServer = useCallback(
+    async (options?: { silent?: boolean; accessToken?: string }): Promise<ServerMePayload | null> => {
+      if (inFlightHydrationRef.current) {
+        return inFlightHydrationRef.current;
       }
-      const user: UserProfile = {
-        id: me.actor.id,
-        fullName: me.actor.fullName,
-        email: me.actor.email,
-        role: me.actor.role,
-        unitId: me.actor.unitId ?? "",
-        internCode: me.actor.internCode ?? undefined,
-        isActive: me.actor.isActive,
-        accessStatus: "aktif",
-      };
-      setSession({ user, loggedInAt: me.serverTimeUtc });
-      const nextDb = await fetchFullDatabaseState(me);
-      setDb(nextDb);
-      return me;
-    } catch {
-      setSession(null);
-      setDb(EMPTY_DB_STATE);
-      return null;
-    } finally {
-      setLoadingData(false);
-    }
-  }, []);
+
+      const promise = (async (): Promise<ServerMePayload | null> => {
+        try {
+          if (!options?.silent) setLoadingData(true);
+          const me = await apiRequest<ServerMePayload>("/api/v1/me", {
+            accessToken: options?.accessToken,
+          });
+          if (me.actor.role === "intern") {
+            await signOutSupabase();
+            setSession(null);
+            setDb(EMPTY_DB_STATE);
+            return null;
+          }
+          const user: UserProfile = {
+            id: me.actor.id,
+            fullName: me.actor.fullName,
+            email: me.actor.email,
+            role: me.actor.role,
+            unitId: me.actor.unitId ?? "",
+            internCode: me.actor.internCode ?? undefined,
+            isActive: me.actor.isActive,
+            accessStatus: "aktif",
+          };
+          setSession({ user, loggedInAt: me.serverTimeUtc });
+          const nextDb = await fetchFullDatabaseState(me, options?.accessToken);
+          setDb(nextDb);
+          lastSyncMsRef.current = Date.now();
+          return me;
+        } catch {
+          if (!options?.silent) {
+            setSession(null);
+            setDb(EMPTY_DB_STATE);
+          }
+          return null;
+        } finally {
+          inFlightHydrationRef.current = null;
+          if (!options?.silent) setLoadingData(false);
+        }
+      })();
+
+      inFlightHydrationRef.current = promise;
+      return promise;
+    },
+    []
+  );
 
   useEffect(() => {
     let active = true;
@@ -224,8 +245,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const supabase = getSupabaseBrowserClient();
         const { data } = await supabase.auth.getSession();
-        if (active && data.session) {
-          await hydrateFromServer();
+        const token = data.session?.access_token;
+        if (active && token) {
+          await hydrateFromServer({ accessToken: token });
         }
       } catch {
         // Abaikan jika env belum diatur
@@ -238,6 +260,39 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, [hydrateFromServer]);
+
+  useEffect(() => {
+    if (!session) return;
+
+    const triggerSilentSync = () => {
+      if (document.visibilityState !== "visible") return;
+      if (activeMutations > 0) return;
+      if (Date.now() - lastSyncMsRef.current < 20_000) return;
+      void hydrateFromServer({ silent: true });
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") triggerSilentSync();
+    };
+
+    window.addEventListener("focus", triggerSilentSync);
+    document.addEventListener("visibilitychange", onVisibility);
+    const intervalId = window.setInterval(() => {
+      if (
+        document.visibilityState === "visible" &&
+        activeMutations === 0 &&
+        Date.now() - lastSyncMsRef.current >= 45_000
+      ) {
+        void hydrateFromServer({ silent: true });
+      }
+    }, 60_000);
+
+    return () => {
+      window.removeEventListener("focus", triggerSilentSync);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, [session, activeMutations, hydrateFromServer]);
 
   const refreshData = useCallback(async () => {
     await hydrateFromServer();
@@ -451,7 +506,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, code: 401, message: authRes.message };
       }
       try {
-        const me = await apiRequest<ServerMePayload>("/api/v1/me");
+        const me = await apiRequest<ServerMePayload>("/api/v1/me", {
+          accessToken: authRes.accessToken,
+        });
         if (me.actor.role === "intern") {
           await signOutSupabase();
           return {
@@ -472,8 +529,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         };
         const nextSession: SessionState = { user, loggedInAt: me.serverTimeUtc };
         setSession(nextSession);
-        const nextDb = await fetchFullDatabaseState(me);
+        const nextDb = await fetchFullDatabaseState(me, authRes.accessToken);
         setDb(nextDb);
+        lastSyncMsRef.current = Date.now();
         return { ok: true, data: nextSession };
       } catch (err) {
         await signOutSupabase();
@@ -1104,9 +1162,9 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
             sp.set("status", params.status);
           }
 
-          const res = await fetch(`/api/v1/reports/attendance?${sp.toString()}`, {
-            credentials: "include",
-          });
+          const res = await apiDownloadResponse(
+            `/api/v1/reports/attendance?${sp.toString()}`
+          );
           if (!res.ok) {
             const json = await res.json().catch(() => null);
             return {

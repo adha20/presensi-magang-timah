@@ -15,7 +15,11 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
-import { formatJamTitik, formatTanggalPanjang } from "@/lib/utils";
+import {
+  formatJamTitik,
+  formatReviewReasonCategory,
+  formatTanggalPanjang,
+} from "@/lib/utils";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { RequestStatusBadge } from "@/components/shared/status-badge";
 import { RadiusMapIllustration } from "@/components/shared/radius-map-illustration";
@@ -197,14 +201,17 @@ export default function MentorReviewDetailPage() {
               <p className="mt-0.5 font-semibold text-brand-navy tabular-nums">
                 {req.gpsAccuracyMeters
                   ? `± ${req.gpsAccuracyMeters} meter`
-                  : req.reasonCategory ?? "-"}
+                  : formatReviewReasonCategory(req.reasonCategory)}
               </p>
             </div>
           </div>
 
           <div className="pt-4 border-t border-border-default space-y-3">
             <h2 className="text-[15px] font-bold text-brand-navy">
-              Lokasi saat presensi
+              {req.reasonCategory === "face_verification" ||
+              req.reasonCategory === "camera_unavailable"
+                ? "Keterangan & lokasi presensi"
+                : "Lokasi saat presensi"}
             </h2>
             <p className="text-[13px] text-text-secondary">
               {req.reasonNote}

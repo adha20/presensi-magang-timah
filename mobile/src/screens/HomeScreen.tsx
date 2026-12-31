@@ -30,7 +30,22 @@ export function HomeScreen() {
     setRefreshing(true);
     try {
       const latest = await refreshToday();
-      if (latest?.todayWib) {
+      if (latest?.today?.events) {
+        setTodayInTime(
+          resolveEffectiveTimeLabel(
+            latest.today.events,
+            latest.today.effectiveInEventId ?? null,
+            "in"
+          )
+        );
+        setTodayOutTime(
+          resolveEffectiveTimeLabel(
+            latest.today.events,
+            latest.today.effectiveOutEventId ?? null,
+            "out"
+          )
+        );
+      } else if (latest?.todayWib) {
         const att = await mobileApiFetch<AttendanceListResponse>(
           `/api/v1/attendance?dateFrom=${latest.todayWib}&dateTo=${latest.todayWib}`
         );

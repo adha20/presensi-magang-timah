@@ -18,6 +18,7 @@ export type RootStackParamList = {
     prefillType?: "in" | "out";
     parentRequestId?: string;
     prefillNote?: string;
+    prefillReasonCategory?: string;
   };
   LeaveForm: undefined;
 };

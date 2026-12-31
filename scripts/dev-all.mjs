@@ -1,10 +1,12 @@
 /**
- * Menjalankan Web Dashboard + API Next.js (web/), Mobile App Expo (mobile/),
- * dan microservice FastAPI opsional (face-service/) bersamaan di satu terminal.
+ * Menjalankan Backend API (backend/ :3000), Web Dashboard (web/ :3001),
+ * Mobile App Expo (mobile/), dan microservice FastAPI opsional (face-service/ :8000)
+ * secara bersamaan di satu terminal.
  * Cara pakai: npm run dev
  */
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 
@@ -50,15 +52,104 @@ function detectPythonCommand(faceDir) {
   return null;
 }
 
+function isHostPortBusy(port, host) {
+  return new Promise((resolve) => {
+    const tester = net.createServer();
+    tester.unref();
+    tester.once("error", (err) => {
+      if (err && (err.code === "EADDRINUSE" || err.code === "EACCES")) {
+        resolve(true);
+      } else {
+        resolve(false);
+      }
+    });
+    tester.once("listening", () => {
+      tester.close(() => resolve(false));
+    });
+    tester.listen(port, host);
+  });
+}
+
+async function isPortBusy(port) {
+  for (const host of ["0.0.0.0", "127.0.0.1", "::"]) {
+    if (await isHostPortBusy(port, host)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const isWindows = process.platform === "win32";
+
+function spawnNpm(args, options) {
+  if (isWindows) {
+    return spawn("cmd.exe", ["/d", "/s", "/c", "npm", ...args], options);
+  }
+  return spawn("npm", args, options);
+}
+
+function killProcessTree(proc) {
+  if (!proc || !proc.pid) return;
+  if (isWindows) {
+    try {
+      spawnSync("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { stdio: "ignore" });
+      return;
+    } catch {
+      // Lanjut fallback kill biasa jika taskkill gagal
+    }
+  }
+  if (!proc.killed) {
+    try {
+      proc.kill("SIGTERM");
+    } catch {
+      // Abaikan jika proses sudah berhenti
+    }
+  }
+}
+
 const rootDir = process.cwd();
+const backendDir = path.join(rootDir, "backend");
 const webDir = path.join(rootDir, "web");
 const mobileDir = path.join(rootDir, "mobile");
 const faceDir = path.join(rootDir, "face-service");
 const lanIp = detectLanIp();
 const pythonCmd = detectPythonCommand(faceDir);
 
+const requiredPorts = [
+  { port: 3000, label: "Backend API" },
+  { port: 3001, label: "Web Dashboard" },
+  { port: 8081, label: "Mobile Expo Metro" },
+  ...(pythonCmd ? [{ port: 8000, label: "Face Service FastAPI" }] : [])
+];
+
+const busyPorts = [];
+for (const entry of requiredPorts) {
+  if (await isPortBusy(entry.port)) {
+    busyPorts.push(entry);
+  }
+}
+
+if (busyPorts.length > 0) {
+  console.error("\n[GAGAL] Port berikut masih dipakai oleh proses sebelumnya:");
+  for (const item of busyPorts) {
+    console.error(`  - Port ${item.port} (${item.label})`);
+  }
+  console.error("\nTutup terminal server lain yang masih berjalan, atau bersihkan dengan perintah ini lalu ulangi `npm run dev`:");
+  if (isWindows) {
+    console.error(
+      "  Get-NetTCPConnection -LocalPort 3000,3001,8000,8081 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | Where-Object { $_ -gt 4 } | ForEach-Object { Stop-Process -Id $_ -Force }\n"
+    );
+  } else {
+    console.error("  lsof -ti :3000,:3001,:8000,:8081 | xargs kill -9\n");
+  }
+  process.exit(1);
+}
+
+if (!fs.existsSync(path.join(backendDir, ".env.local"))) {
+  console.warn("[PERINGATAN] File backend/.env.local belum ada. Salin backend/.env.example -> backend/.env.local lalu isi kredensial Supabase & Face++.");
+}
 if (!fs.existsSync(path.join(webDir, ".env.local"))) {
-  console.warn("[PERINGATAN] File web/.env.local belum ada. Salin web/.env.example -> web/.env.local lalu isi kredensial Supabase.");
+  console.warn("[PERINGATAN] File web/.env.local belum ada. Salin web/.env.example -> web/.env.local lalu isi key publik Supabase & NEXT_PUBLIC_API_BASE_URL=http://localhost:3000.");
 }
 if (!fs.existsSync(path.join(mobileDir, ".env"))) {
   console.warn(
@@ -67,21 +158,19 @@ if (!fs.existsSync(path.join(mobileDir, ".env"))) {
 }
 
 console.log("=================================================================");
-console.log(" Magang TIMAH — Web Dashboard + Backend API + Mobile Expo");
+console.log(" Magang TIMAH — Backend API + Web Dashboard + Mobile Expo");
 console.log("-----------------------------------------------------------------");
-console.log(" [WEB]    http://localhost:3000");
-console.log(` [API HP] http://${lanIp}:3000`);
+console.log(" [BACKEND] http://localhost:3000  (API /api/v1/*)");
+console.log(` [API HP]  http://${lanIp}:3000`);
+console.log(" [WEB]     http://localhost:3001  (Dashboard Admin & Mentor)");
 if (pythonCmd) {
-  console.log(" [FACE]   http://127.0.0.1:8000 (FastAPI P2 aktif)");
+  console.log(" [FACE]    http://127.0.0.1:8000 (FastAPI P2 aktif)");
 } else {
-  console.log(" [FACE]   Mode langsung Next.js (face-service/.env atau Python belum aktif)");
+  console.log(" [FACE]    Mode langsung Backend API -> Face++ (face-service nonaktif)");
 }
-console.log(" [MOBILE] Expo Metro Server + QR Code akan tampil di bawah");
+console.log(" [MOBILE]  Expo Metro Server + QR Code akan tampil di bawah");
 console.log(" Tekan Ctrl+C untuk menghentikan seluruh server.");
 console.log("=================================================================");
-
-const isWindows = process.platform === "win32";
-const npmCmd = isWindows ? "npm.cmd" : "npm";
 
 let faceProc = null;
 if (pythonCmd) {
@@ -97,18 +186,24 @@ if (pythonCmd) {
   prefixLines(faceProc.stderr, "\x1b[35m[FACE]\x1b[0m");
 }
 
-const webProc = spawn(npmCmd, ["run", "dev"], {
+const backendProc = spawnNpm(["run", "dev"], {
+  cwd: backendDir,
+  stdio: ["ignore", "pipe", "pipe"]
+});
+
+prefixLines(backendProc.stdout, "\x1b[32m[BACKEND]\x1b[0m");
+prefixLines(backendProc.stderr, "\x1b[32m[BACKEND]\x1b[0m");
+
+const webProc = spawnNpm(["run", "dev"], {
   cwd: webDir,
-  shell: isWindows,
   stdio: ["ignore", "pipe", "pipe"]
 });
 
 prefixLines(webProc.stdout, "\x1b[36m[WEB]\x1b[0m");
 prefixLines(webProc.stderr, "\x1b[36m[WEB]\x1b[0m");
 
-const mobileProc = spawn(npmCmd, ["run", "start"], {
+const mobileProc = spawnNpm(["run", "start"], {
   cwd: mobileDir,
-  shell: isWindows,
   stdio: "inherit"
 });
 
@@ -116,35 +211,28 @@ let shuttingDown = false;
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
-  if (faceProc && !faceProc.killed) faceProc.kill();
-  if (!webProc.killed) webProc.kill();
-  if (!mobileProc.killed) mobileProc.kill();
+  killProcessTree(faceProc);
+  killProcessTree(backendProc);
+  killProcessTree(webProc);
+  killProcessTree(mobileProc);
   process.exit(code);
 }
 
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
+process.on("SIGBREAK", () => shutdown(0));
 
-if (faceProc) {
-  faceProc.on("exit", (code) => {
-    if (!shuttingDown && code !== 0) {
-      console.warn(
-        `[FACE] Layanan FastAPI berhenti (kode ${code ?? 1}); Next.js tetap berjalan via fallback Face++.`
-      );
-    }
-  });
-}
+backendProc.on("exit", (code) => {
+  console.log(`\n[BACKEND] Berhenti dengan kode ${code ?? 0}.`);
+  shutdown(code ?? 0);
+});
 
 webProc.on("exit", (code) => {
-  if (!shuttingDown) {
-    console.error(`[WEB] Berhenti dengan kode ${code ?? 0}.`);
-    shutdown(code ?? 1);
-  }
+  console.log(`\n[WEB] Berhenti dengan kode ${code ?? 0}.`);
+  shutdown(code ?? 0);
 });
 
 mobileProc.on("exit", (code) => {
-  if (!shuttingDown) {
-    console.error(`[MOBILE] Berhenti dengan kode ${code ?? 0}.`);
-    shutdown(code ?? 1);
-  }
+  console.log(`\n[MOBILE] Berhenti dengan kode ${code ?? 0}.`);
+  shutdown(code ?? 0);
 });

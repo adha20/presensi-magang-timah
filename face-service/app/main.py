@@ -216,7 +216,7 @@ async def verify_face(
             "livenessScore": None,
             "isLive": None,
             "thresholdUsed": FACE_MATCH_THRESHOLD,
-            "reason": "Kredensial Face++ belum dikonfigurasi; verifikasi diteruskan tanpa pemblokiran.",
+            "reason": "Kredensial Face++ belum dikonfigurasi pada layanan verifikasi wajah.",
         }
 
     client = await _get_http_client()
@@ -231,6 +231,20 @@ async def verify_face(
     )
 
     if detect_resp.status_code != 200:
+        is_image_err = detect_resp.status_code == 400 and any(
+            tok in detect_resp.text
+            for tok in ("INVALID_IMAGE_SIZE", "IMAGE_FILE_TOO_LARGE", "IMAGE_ERROR_UNSUPPORTED_FORMAT")
+        )
+        if is_image_err:
+            return {
+                "provider": "fastapi_facepp",
+                "decision": "pending_review",
+                "matchConfidence": 0.0,
+                "livenessScore": 0.0,
+                "isLive": False,
+                "thresholdUsed": FACE_MATCH_THRESHOLD,
+                "reason": "Ukuran atau resolusi foto presensi tidak valid (maksimal 4096x4096 px & 2 MB). Silakan ambil ulang foto wajah.",
+            }
         return {
             "provider": "fastapi_facepp",
             "decision": "service_unavailable",
@@ -238,7 +252,7 @@ async def verify_face(
             "livenessScore": None,
             "isLive": None,
             "thresholdUsed": FACE_MATCH_THRESHOLD,
-            "reason": f"Face++ /detect gagal ({detect_resp.status_code}).",
+            "reason": f"Face++ /detect gagal ({detect_resp.status_code}). Silakan coba ambil ulang foto.",
         }
 
     faces = detect_resp.json().get("faces", [])
@@ -295,6 +309,20 @@ async def verify_face(
         )
 
     if compare_resp.status_code != 200:
+        is_image_err = compare_resp.status_code == 400 and any(
+            tok in compare_resp.text
+            for tok in ("INVALID_IMAGE_SIZE", "IMAGE_FILE_TOO_LARGE", "IMAGE_ERROR_UNSUPPORTED_FORMAT")
+        )
+        if is_image_err:
+            return {
+                "provider": "fastapi_facepp",
+                "decision": "pending_review",
+                "matchConfidence": 0.0,
+                "livenessScore": liveness_score,
+                "isLive": is_live,
+                "thresholdUsed": FACE_MATCH_THRESHOLD,
+                "reason": "Ukuran atau resolusi foto presensi tidak valid (maksimal 4096x4096 px & 2 MB). Silakan ambil ulang foto wajah.",
+            }
         return {
             "provider": "fastapi_facepp",
             "decision": "service_unavailable",

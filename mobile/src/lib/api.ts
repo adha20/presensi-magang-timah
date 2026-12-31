@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getSupabaseMobileClient } from "./supabase";
 
 const STORAGE_API_URL_KEY = "timah_api_base_url";
+let cachedBaseUrl: string | null = null;
 
 export class ApiHttpError extends Error {
   status: number;
@@ -15,13 +16,19 @@ export class ApiHttpError extends Error {
 }
 
 export async function getApiBaseUrl(): Promise<string> {
+  if (cachedBaseUrl) {
+    return cachedBaseUrl;
+  }
   const saved = await AsyncStorage.getItem(STORAGE_API_URL_KEY);
   const raw = saved || process.env.EXPO_PUBLIC_API_BASE_URL || "http://192.168.1.10:3000";
-  return raw.trim().replace(/\/$/, "");
+  const resolved = raw.trim().replace(/\/$/, "");
+  cachedBaseUrl = resolved;
+  return resolved;
 }
 
 export async function setApiBaseUrl(url: string): Promise<string> {
   const normalized = url.trim().replace(/\/$/, "");
+  cachedBaseUrl = normalized;
   await AsyncStorage.setItem(STORAGE_API_URL_KEY, normalized);
   return normalized;
 }

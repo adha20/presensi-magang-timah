@@ -9,6 +9,7 @@ import {
   Clock,
   Download,
   FileText,
+  RefreshCw,
   UserCheck,
   Users,
 } from "lucide-react";
@@ -35,8 +36,8 @@ import {
 import { Button } from "@/components/ui/button";
 
 export default function AdminOverviewPage() {
-  const { db } = useAppStore();
-  const today = APP_CONFIG.SIMULATION_TODAY_WIB;
+  const { db, loadingData, refreshData } = useAppStore();
+  const today = db.todayWib || APP_CONFIG.SIMULATION_TODAY_WIB;
   const [liveDateIso, setLiveDateIso] = useState<string>(today);
   const [exportOpen, setExportOpen] = useState(false);
   const [trendRange, setTrendRange] = useState<"10" | "5">("10");
@@ -55,14 +56,7 @@ export default function AdminOverviewPage() {
     [db, today]
   );
 
-  // Tampilkan 3 baris sorotan seperti di F4 Figma (Nara Putri, Maya Nuraini, Galih Wijaya)
-  const previewRows = useMemo(() => {
-    const preferred = ["MG-026", "MG-020", "MG-019"];
-    const picked = preferred
-      .map((code) => allTodayRows.find((r) => r.intern.internCode === code))
-      .filter((x): x is NonNullable<typeof x> => Boolean(x));
-    return picked.length >= 3 ? picked : allTodayRows.slice(0, 3);
-  }, [allTodayRows]);
+  const previewRows = useMemo(() => allTodayRows.slice(0, 6), [allTodayRows]);
 
   const trendData = useMemo(() => {
     if (trendRange === "5") return db.trendPoints.slice(-5);
@@ -107,6 +101,14 @@ export default function AdminOverviewPage() {
           </p>
         </div>
         <div className="flex items-center gap-2.5">
+          <Button
+            variant="outline"
+            disabled={loadingData}
+            onClick={() => void refreshData()}
+          >
+            <RefreshCw className={`h-4 w-4 ${loadingData ? "animate-spin" : ""}`} />
+            Muat ulang
+          </Button>
           <Button variant="outline" onClick={() => setExportOpen(true)}>
             <Download className="h-4 w-4" />
             Unduh rekap

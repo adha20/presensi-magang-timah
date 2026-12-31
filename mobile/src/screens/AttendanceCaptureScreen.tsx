@@ -25,6 +25,84 @@ import { RadiusRingCard } from "@/components/CoastalArt";
 
 type CaptureStep = "permission" | "denied" | "camera" | "preview" | "done" | "network_unknown" | "gps_failed";
 
+type GpsSample = {
+  lat: number;
+  lng: number;
+  accuracy: number;
+  sampledAtIso: string;
+  isMock: boolean;
+};
+
+function toGpsSample(loc: Location.LocationObject): GpsSample {
+  return {
+    lat: loc.coords.latitude,
+    lng: loc.coords.longitude,
+    accuracy: loc.coords.accuracy ?? 25,
+    sampledAtIso: new Date(loc.timestamp || Date.now()).toISOString(),
+    isMock: Boolean(loc.mocked)
+  };
+}
+
+function formatLocationErrorMessage(err: unknown, servicesEnabled: boolean): string {
+  if (!servicesEnabled) {
+    return "Layanan Lokasi (GPS) di HP Anda sedang mati. Aktifkan Lokasi/GPS di pengaturan HP lalu tekan Ukur ulang lokasi.";
+  }
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  if (/unsatisfied device settings|location.*unavailable|location.*disabled/i.test(raw)) {
+    return "Pengaturan lokasi perangkat belum memenuhi syarat (Akurasi Tinggi ditolak atau GPS sedang mati). Aktifkan Lokasi & Akurasi Lokasi Google di HP, lalu ukur ulang.";
+  }
+  return raw || "Gagal membaca titik GPS perangkat. Pastikan GPS aktif lalu coba lagi.";
+}
+
+async function readDeviceGpsSample(): Promise<GpsSample> {
+  const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
+  if (!servicesEnabled) {
+    throw new Error("LOCATION_SERVICES_DISABLED");
+  }
+
+  try {
+    const loc = await Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.High
+    });
+    return toGpsSample(loc);
+  } catch (firstErr) {
+    try {
+      const balanced = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+        mayShowUserSettingsDialog: false
+      });
+      return toGpsSample(balanced);
+    } catch {
+      const lastKnown = await Location.getLastKnownPositionAsync({
+        maxAge: 45_000,
+        requiredAccuracy: 50
+      }).catch(() => null);
+      if (lastKnown) {
+        return toGpsSample(lastKnown);
+      }
+      throw firstErr;
+    }
+  }
+}
+
+/** Memilih ukuran foto dalam rentang aman backend & Face++ (480–2048 px) agar tidak kena INVALID_IMAGE_SIZE. */
+function selectSafePictureSize(sizes: string[]): string | undefined {
+  const parsed = sizes
+    .map((label) => {
+      const match = /^(\d+)x(\d+)$/i.exec(label.trim());
+      if (!match) return null;
+      const w = Number(match[1]);
+      const h = Number(match[2]);
+      return { label, w, h, maxDim: Math.max(w, h), minDim: Math.min(w, h) };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .filter((item) => item.minDim >= 480 && item.maxDim <= 2048);
+
+  if (parsed.length === 0) return undefined;
+  parsed.sort((a, b) => Math.abs(a.maxDim - 1280) - Math.abs(b.maxDim - 1280));
+  return parsed[0]?.label;
+}
+
 export function AttendanceCaptureScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, "AttendanceCapture">>();
@@ -36,13 +114,9 @@ export function AttendanceCaptureScreen() {
   const [step, setStep] = useState<CaptureStep>("permission");
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
-  const [gpsSample, setGpsSample] = useState<{
-    lat: number;
-    lng: number;
-    accuracy: number;
-    sampledAtIso: string;
-    isMock: boolean;
-  } | null>(null);
+  const [gpsSample, setGpsSample] = useState<GpsSample | null>(null);
+  const [pictureSize, setPictureSize] = useState<string | undefined>(undefined);
+  const [capturing, setCapturing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [healthNote, setHealthNote] = useState<string | null>(null);
@@ -52,73 +126,110 @@ export function AttendanceCaptureScreen() {
 
   useEffect(() => {
     async function checkExisting() {
-      const locPerm = await Location.getForegroundPermissionsAsync();
-      if (camPermission?.granted && locPerm.granted) {
-        setStep("camera");
+      try {
+        const locPerm = await Location.getForegroundPermissionsAsync();
+        if (camPermission?.granted && locPerm.granted) {
+          setStep("camera");
+        }
+      } catch {
+        // Abaikan jika status izin belum siap saat mount
       }
     }
     void checkExisting();
   }, [camPermission?.granted]);
 
-  async function requestPermissionsAndProceed() {
-    const camRes = await requestCamPermission();
-    const locRes = await Location.requestForegroundPermissionsAsync();
-    if (!camRes.granted || !locRes.granted) {
-      setStep("denied");
-      return;
+  async function handleCameraReady() {
+    if (!cameraRef.current || pictureSize) return;
+    try {
+      const sizes = await cameraRef.current.getAvailablePictureSizesAsync();
+      const chosen = selectSafePictureSize(sizes);
+      if (chosen) {
+        setPictureSize(chosen);
+      }
+    } catch {
+      // Abaikan jika perangkat tidak melaporkan daftar ukuran kamera
     }
-    setStep("camera");
+  }
+
+  async function requestPermissionsAndProceed() {
+    try {
+      const camRes = await requestCamPermission();
+      const locRes = await Location.requestForegroundPermissionsAsync();
+      if (!camRes.granted || !locRes.granted) {
+        setStep("denied");
+        return;
+      }
+      setStep("camera");
+    } catch (err) {
+      setErrorInfo({ code: "PERMISSION_ERROR", message: (err as Error).message });
+      setStep("denied");
+    }
   }
 
   async function capturePhotoAndLocation() {
-    if (!cameraRef.current) return;
+    if (!cameraRef.current || capturing) return;
+    setCapturing(true);
     setErrorInfo(null);
-    const pic = await cameraRef.current.takePictureAsync({
-      quality: 0.45,
-      base64: true,
-      skipProcessing: false
-    });
-    if (!pic?.uri) {
-      setErrorInfo({ code: "CAPTURE_FAILED", message: "Gagal mengambil foto dari kamera." });
-      return;
-    }
-    const normalizedUri =
-      pic.uri.startsWith("file://") || pic.uri.startsWith("content://")
-        ? pic.uri
-        : `file://${pic.uri}`;
-    setPhotoUri(normalizedUri);
-    setPhotoBase64(pic.base64 ?? null);
-    setIdempotencyKey(Crypto.randomUUID());
+    let capturedPhoto = false;
 
-    const loc = await Location.getCurrentPositionAsync({
-      accuracy: Location.Accuracy.High
-    });
-    setGpsSample({
-      lat: loc.coords.latitude,
-      lng: loc.coords.longitude,
-      accuracy: loc.coords.accuracy ?? 25,
-      sampledAtIso: new Date(loc.timestamp || Date.now()).toISOString(),
-      isMock: Boolean(loc.mocked)
-    });
-    setStep("preview");
+    try {
+      const pic = await cameraRef.current.takePictureAsync({
+        quality: 0.45,
+        base64: true,
+        skipProcessing: false
+      });
+      if (!pic?.uri) {
+        setErrorInfo({ code: "CAPTURE_FAILED", message: "Gagal mengambil foto dari kamera." });
+        return;
+      }
+      const normalizedUri =
+        pic.uri.startsWith("file://") || pic.uri.startsWith("content://")
+          ? pic.uri
+          : `file://${pic.uri}`;
+      setPhotoUri(normalizedUri);
+      setPhotoBase64(pic.base64 ?? null);
+      setIdempotencyKey(Crypto.randomUUID());
+      capturedPhoto = true;
+
+      const sample = await readDeviceGpsSample();
+      setGpsSample(sample);
+      setStep("preview");
+    } catch (err) {
+      if (!capturedPhoto) {
+        setErrorInfo({
+          code: "CAPTURE_FAILED",
+          message: (err as Error)?.message || "Gagal mengambil foto dari kamera."
+        });
+        return;
+      }
+      const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
+      setGpsSample(null);
+      setErrorInfo({
+        code: "GPS_DEVICE_SETTINGS",
+        message: formatLocationErrorMessage(err, servicesEnabled)
+      });
+      setStep("gps_failed");
+    } finally {
+      setCapturing(false);
+    }
   }
 
   async function reMeasureGps() {
+    if (capturing) return;
+    setCapturing(true);
     try {
-      const loc = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High
-      });
-      setGpsSample({
-        lat: loc.coords.latitude,
-        lng: loc.coords.longitude,
-        accuracy: loc.coords.accuracy ?? 25,
-        sampledAtIso: new Date(loc.timestamp || Date.now()).toISOString(),
-        isMock: Boolean(loc.mocked)
-      });
+      const sample = await readDeviceGpsSample();
+      setGpsSample(sample);
       setErrorInfo(null);
-      setStep("preview");
+      setStep(photoUri ? "preview" : "camera");
     } catch (err) {
-      setErrorInfo({ code: "GPS_ERROR", message: (err as Error).message });
+      const servicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
+      setErrorInfo({
+        code: "GPS_DEVICE_SETTINGS",
+        message: formatLocationErrorMessage(err, servicesEnabled)
+      });
+    } finally {
+      setCapturing(false);
     }
   }
 
@@ -305,7 +416,13 @@ export function AttendanceCaptureScreen() {
         </View>
 
         <View style={styles.camContainer}>
-          <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="front" />
+          <CameraView
+            ref={cameraRef}
+            style={StyleSheet.absoluteFill}
+            facing="front"
+            pictureSize={pictureSize}
+            onCameraReady={handleCameraReady}
+          />
           <View style={styles.ovalGuide} />
         </View>
 
@@ -317,8 +434,9 @@ export function AttendanceCaptureScreen() {
           )}
           <TouchableOpacity
             activeOpacity={0.85}
+            disabled={capturing}
             onPress={capturePhotoAndLocation}
-            style={styles.shutterOuter}
+            style={[styles.shutterOuter, capturing && { opacity: 0.55 }]}
           >
             <View style={styles.shutterInner} />
           </TouchableOpacity>
@@ -375,31 +493,70 @@ export function AttendanceCaptureScreen() {
   }
 
   if (step === "gps_failed") {
+    const isFaceFailure =
+      (errorInfo?.code?.startsWith("FACE_") ?? false) || errorInfo?.code === "INVALID_PHOTO";
     return (
       <SafeAreaView style={styles.safe}>
         <ScrollView contentContainerStyle={styles.scroll}>
-          <Text style={styles.title}>Lokasi perlu dicek ulang</Text>
-          <View style={{ marginBottom: 14 }}>
-            <RadiusRingCard
-              locationName={meToday?.location?.name ?? "Lokasi penempatan"}
-              radiusMeters={meToday?.location?.radiusMeters ?? 100}
-              accuracyMeters={gpsSample?.accuracy ?? null}
-              statusLabel={errorInfo?.message ?? "Lokasi di luar area atau akurasi kurang."}
-              targetLat={meToday?.location?.latitude ?? null}
-              targetLng={meToday?.location?.longitude ?? null}
-              userLat={gpsSample?.lat ?? null}
-              userLng={gpsSample?.lng ?? null}
-              isDanger
+          <Text style={styles.title}>
+            {isFaceFailure ? "Verifikasi wajah gagal" : "Lokasi perlu dicek ulang"}
+          </Text>
+          {isFaceFailure ? (
+            <View style={{ marginBottom: 18 }}>
+              <InfoBanner
+                tone="danger"
+                title="Presensi tidak dicatat"
+                body={
+                  errorInfo?.message ??
+                  "Wajah tidak cocok atau foto tidak valid. Silakan ambil ulang foto wajah Anda secara langsung."
+                }
+              />
+            </View>
+          ) : (
+            <View style={{ marginBottom: 14 }}>
+              <RadiusRingCard
+                locationName={meToday?.location?.name ?? "Lokasi penempatan"}
+                radiusMeters={meToday?.location?.radiusMeters ?? 100}
+                accuracyMeters={gpsSample?.accuracy ?? null}
+                statusLabel={errorInfo?.message ?? "Lokasi di luar area atau akurasi kurang."}
+                targetLat={meToday?.location?.latitude ?? null}
+                targetLng={meToday?.location?.longitude ?? null}
+                userLat={gpsSample?.lat ?? null}
+                userLng={gpsSample?.lng ?? null}
+                isDanger
+              />
+            </View>
+          )}
+          {isFaceFailure ? (
+            <PrimaryButton
+              title="Ambil ulang foto"
+              onPress={() => {
+                setPhotoUri(null);
+                setPhotoBase64(null);
+                setErrorInfo(null);
+                setStep("camera");
+              }}
             />
-          </View>
-          <PrimaryButton title="Ukur ulang lokasi" onPress={reMeasureGps} />
+          ) : (
+            <>
+              <PrimaryButton title="Ukur ulang lokasi" onPress={reMeasureGps} loading={capturing} />
+              {errorInfo?.code === "GPS_DEVICE_SETTINGS" && (
+                <OutlineButton
+                  title="Buka pengaturan lokasi"
+                  onPress={() => Linking.openSettings()}
+                  style={{ marginTop: 10 }}
+                />
+              )}
+            </>
+          )}
           <OutlineButton
             title="Ajukan koreksi ke mentor"
             onPress={() =>
               navigation.replace("CorrectionForm", {
                 prefillDate: meToday?.todayWib,
                 prefillType: mode,
-                prefillNote: errorInfo?.message
+                prefillNote: errorInfo?.message,
+                prefillReasonCategory: isFaceFailure ? "face_verification" : "gps_inaccurate"
               })
             }
             style={{ marginTop: 10 }}

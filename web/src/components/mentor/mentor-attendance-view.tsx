@@ -13,11 +13,9 @@ import {
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { queryAttendanceRows } from "@/services/attendance.service";
 import { APP_CONFIG } from "@/lib/config";
+import { STATUS_FILTER_OPTIONS } from "@/lib/constants";
 import {
-  AVAILABLE_SIMULATION_DATES,
-  STATUS_FILTER_OPTIONS,
-} from "@/lib/constants";
-import {
+  buildAvailableAttendanceDates,
   formatJamTitik,
   formatTanggalPanjang,
   formatTanggalPendek,
@@ -44,13 +42,18 @@ function MentorAttendanceTable({
 }) {
   const searchParams = useSearchParams();
   const { db, session } = useAppStore();
+  const todayWib = db.todayWib || APP_CONFIG.SIMULATION_TODAY_WIB;
+  const dateOptions = useMemo(
+    () => buildAvailableAttendanceDates(db.attendanceDays, todayWib),
+    [db.attendanceDays, todayWib]
+  );
   const mentorId =
     session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
   const mentor = db.users.find((u) => u.id === mentorId);
   const unit = db.units.find((u) => u.id === mentor?.unitId);
 
   const [filter, setFilter] = useState<AttendanceFilter>({
-    date: APP_CONFIG.SIMULATION_TODAY_WIB,
+    date: todayWib,
     locationId: "all",
     status: searchParams.get("status") ?? "all",
   });
@@ -87,7 +90,7 @@ function MentorAttendanceTable({
 
   const resetFilter = () =>
     setFilter({
-      date: APP_CONFIG.SIMULATION_TODAY_WIB,
+      date: todayWib,
       locationId: "all",
       status: "all",
     });
@@ -122,7 +125,7 @@ function MentorAttendanceTable({
                 aria-label="Pilih tanggal"
                 className="h-[38px] appearance-none rounded-[8px] border border-border-control bg-white pl-9 pr-8 text-[13px] font-medium text-brand-navy focus:outline-none focus:border-brand-teal cursor-pointer"
               >
-                {AVAILABLE_SIMULATION_DATES.map((d) => (
+                {dateOptions.map((d) => (
                   <option key={d.value} value={d.value}>
                     {d.label}
                   </option>

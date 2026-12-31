@@ -71,6 +71,9 @@ export interface MeTodayResponse {
     hasCheckedIn: boolean;
     hasJournal: boolean;
     hasCheckedOut: boolean;
+    effectiveInEventId?: string | null;
+    effectiveOutEventId?: string | null;
+    events?: AttendanceEventRow[];
   };
   primaryAction: PrimaryAction;
   unavailableReason: string | null;
