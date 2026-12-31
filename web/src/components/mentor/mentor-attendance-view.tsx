@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "@/components/providers/app-store-provider";
-import { queryAttendanceRows } from "@/services/attendance.service";
+import { apiRequest } from "@/lib/web-api-adapter";
 import { APP_CONFIG } from "@/lib/config";
 import { STATUS_FILTER_OPTIONS } from "@/lib/constants";
 import {
@@ -33,13 +33,215 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { AttendanceFilter, AttendanceRowDTO } from "@/types/domain";
+import type { AttendanceFilter, DailyStatus } from "@/types/domain";
 
-function MentorAttendanceTable({
-  title,
-}: {
-  title: string;
-}) {
+interface ApiPagedAttendanceRow {
+  id: string;
+  internship_id: string;
+  work_date_wib: string;
+  daily_status: DailyStatus;
+  late_minutes: number | null;
+  location_snapshot_id: string | null;
+  location_snapshot_name: string | null;
+  effective_in_event_id: string | null;
+  effective_out_event_id: string | null;
+  attendance_events: Array<{
+    id: string;
+    event_type: "in" | "out";
+    server_time_utc: string;
+    claimed_time_utc: string | null;
+    source: "regular" | "correction";
+    validation_status: "approved" | "pending_review" | "rejected";
+  }>;
+  daily_logs: {
+    id: string;
+  } | null;
+  placement?: {
+    intern_id?: string;
+    unit_id?: string;
+    base_location_id?: string;
+    intern?: {
+      id: string;
+      full_name: string;
+      intern_code?: string | null;
+    } | null;
+    unit?: {
+      id: string;
+      name: string;
+    } | null;
+    base_location?: {
+      id: string;
+      name: string;
+    } | null;
+  } | null;
+  open_review?: {
+    id: string;
+    request_type: string;
+  } | null;
+  matching_leave?: {
+    id: string;
+    leave_type: "izin" | "sakit";
+    status: "pending" | "approved" | "rejected";
+  } | null;
+}
+
+interface AttendancePageResponse {
+  items: ApiPagedAttendanceRow[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+interface DisplayAttendanceRow {
+  id: string;
+  date: string;
+  internId: string;
+  internName: string;
+  internCode: string;
+  unitName: string;
+  locationLabel: string;
+  effectiveInTime: string | null;
+  effectiveOutTime: string | null;
+  lateMinutes: number;
+  dailyStatus: DailyStatus;
+  hasJournal: boolean;
+  journalId: string | null;
+  leaveStatus: "izin" | "sakit" | null;
+  leaveRequestStatus: "pending" | "approved" | "rejected" | null;
+  openReviewId: string | null;
+  openReviewLabel: string | null;
+  openLeaveId: string | null;
+  openLeaveLabel: string | null;
+}
+
+function toWibHHMM(isoUtc?: string | null): string | null {
+  if (!isoUtc) return null;
+  const dt = new Date(isoUtc);
+  if (Number.isNaN(dt.getTime())) return null;
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(dt);
+}
+
+function mapApiRowToDisplay(row: ApiPagedAttendanceRow): DisplayAttendanceRow {
+  const events = row.attendance_events ?? [];
+  const inEv =
+    events.find((e) => e.id === row.effective_in_event_id) ??
+    events.filter((e) => e.event_type === "in").slice(-1)[0];
+  const outEv =
+    events.find((e) => e.id === row.effective_out_event_id) ??
+    events.filter((e) => e.event_type === "out").slice(-1)[0];
+
+  const effectiveInTime =
+    inEv && inEv.validation_status !== "rejected"
+      ? toWibHHMM(
+          inEv.source === "correction" && inEv.claimed_time_utc
+            ? inEv.claimed_time_utc
+            : inEv.server_time_utc
+        )
+      : null;
+  const effectiveOutTime =
+    outEv && outEv.validation_status !== "rejected"
+      ? toWibHHMM(
+          outEv.source === "correction" && outEv.claimed_time_utc
+            ? outEv.claimed_time_utc
+            : outEv.server_time_utc
+        )
+      : null;
+
+  const locationName =
+    row.location_snapshot_name ??
+    row.placement?.base_location?.name ??
+    "Kantor Pusat";
+  const unitName = row.placement?.unit?.name ?? "Non-ERP";
+  const leaveStatus: "izin" | "sakit" | null =
+    row.daily_status === "izin_disetujui"
+      ? "izin"
+      : row.daily_status === "sakit_disetujui"
+      ? "sakit"
+      : row.matching_leave?.leave_type ?? null;
+  const leaveRequestStatus =
+    row.daily_status === "izin_disetujui" ||
+    row.daily_status === "sakit_disetujui"
+      ? "approved"
+      : row.matching_leave?.status ?? null;
+
+  const openLeave =
+    row.matching_leave?.status === "pending" ? row.matching_leave : null;
+
+  return {
+    id: row.id,
+    date: row.work_date_wib,
+    internId: row.placement?.intern?.id ?? row.placement?.intern_id ?? "",
+    internName: row.placement?.intern?.full_name ?? "-",
+    internCode: row.placement?.intern?.intern_code ?? "-",
+    unitName,
+    locationLabel: locationName,
+    effectiveInTime,
+    effectiveOutTime,
+    lateMinutes: row.late_minutes ?? 0,
+    dailyStatus: row.daily_status,
+    hasJournal: Boolean(row.daily_logs),
+    journalId: row.daily_logs?.id ?? null,
+    leaveStatus,
+    leaveRequestStatus,
+    openReviewId: row.open_review?.id ?? null,
+    openReviewLabel: row.open_review
+      ? row.open_review.request_type === "in"
+        ? "Koreksi / GPS masuk"
+        : "Koreksi / GPS pulang"
+      : null,
+    openLeaveId: openLeave?.id ?? null,
+    openLeaveLabel: openLeave
+      ? openLeave.leave_type === "sakit"
+        ? "Sakit"
+        : "Izin"
+      : null,
+  };
+}
+
+function AttendanceSkeletonRows({ rows }: { rows: number }) {
+  return (
+    <>
+      {Array.from({ length: rows }).map((_, idx) => (
+        <tr key={`att-skel-${idx}`} className="animate-pulse">
+          <td className="px-6 py-3.5">
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 rounded-full bg-surface-subtle" />
+              <div className="space-y-1.5">
+                <div className="h-3.5 w-28 rounded bg-surface-subtle" />
+                <div className="h-2.5 w-16 rounded bg-surface-subtle" />
+              </div>
+            </div>
+          </td>
+          <td className="px-4 py-3.5">
+            <div className="h-3.5 w-32 rounded bg-surface-subtle" />
+          </td>
+          <td className="px-4 py-3.5">
+            <div className="h-3.5 w-12 rounded bg-surface-subtle" />
+          </td>
+          <td className="px-4 py-3.5">
+            <div className="h-3.5 w-12 rounded bg-surface-subtle" />
+          </td>
+          <td className="px-4 py-3.5">
+            <div className="h-3.5 w-16 rounded bg-surface-subtle" />
+          </td>
+          <td className="px-4 py-3.5">
+            <div className="h-6 w-24 rounded-full bg-surface-subtle" />
+          </td>
+        </tr>
+      ))}
+    </>
+  );
+}
+
+function MentorAttendanceTable({ title }: { title: string }) {
   const searchParams = useSearchParams();
   const { db, session } = useAppStore();
   const todayWib = db.todayWib || APP_CONFIG.SIMULATION_TODAY_WIB;
@@ -47,6 +249,7 @@ function MentorAttendanceTable({
     () => buildAvailableAttendanceDates(db.attendanceDays, todayWib),
     [db.attendanceDays, todayWib]
   );
+  const pageSize = 10;
   const mentorId =
     session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
   const mentor = db.users.find((u) => u.id === mentorId);
@@ -57,17 +260,81 @@ function MentorAttendanceTable({
     locationId: "all",
     status: searchParams.get("status") ?? "all",
   });
+  const [page, setPage] = useState(1);
+  const [pageData, setPageData] = useState<AttendancePageResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const cacheRef = useRef<Map<string, AttendancePageResponse>>(new Map());
+  const reqIdRef = useRef(0);
+
   const [filterOpen, setFilterOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [selectedRow, setSelectedRow] = useState<AttendanceRowDTO | null>(null);
-
-  const rows = useMemo(
-    () =>
-      queryAttendanceRows(db, filter, { role: "mentor", mentorId }),
-    [db, filter, mentorId]
+  const [selectedRow, setSelectedRow] = useState<DisplayAttendanceRow | null>(
+    null
   );
 
-  const activeChips: Array<{ key: string; label: string; clear: () => void }> = [];
+  const loadPage = useCallback(
+    async (activeFilter: AttendanceFilter, targetPage: number) => {
+      const status = activeFilter.status ?? "all";
+      const locationId = activeFilter.locationId ?? "all";
+      const cacheKey = `${activeFilter.date}|${status}|${locationId}|${targetPage}`;
+      const cached = cacheRef.current.get(cacheKey);
+      if (cached) {
+        setPageData(cached);
+        setErrorMsg(null);
+        setLoading(false);
+        return;
+      }
+
+      const qs = new URLSearchParams({
+        mode: "paged",
+        dateFrom: activeFilter.date,
+        dateTo: activeFilter.date,
+        page: String(targetPage),
+        pageSize: String(pageSize),
+      });
+      if (status !== "all") qs.set("status", status);
+      if (locationId !== "all") qs.set("locationId", locationId);
+
+      const reqId = ++reqIdRef.current;
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const res = await apiRequest<AttendancePageResponse>(
+          `/api/v1/attendance?${qs.toString()}`
+        );
+        if (reqId !== reqIdRef.current) return;
+        cacheRef.current.set(cacheKey, res);
+        setPageData(res);
+      } catch (err) {
+        if (reqId !== reqIdRef.current) return;
+        setErrorMsg((err as Error).message || "Gagal memuat data presensi.");
+      } finally {
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [pageSize]
+  );
+
+  useEffect(() => {
+    void loadPage(filter, page);
+  }, [filter, page, loadPage]);
+
+  const rows = useMemo(
+    () => (pageData?.items ?? []).map(mapApiRowToDisplay),
+    [pageData]
+  );
+  const totalItems = pageData?.pagination.total ?? 0;
+
+  const updateFilter = (next: AttendanceFilter) => {
+    setPage(1);
+    setFilter(next);
+  };
+
+  const activeChips: Array<{ key: string; label: string; clear: () => void }> =
+    [];
   if (filter.status && filter.status !== "all") {
     const label =
       STATUS_FILTER_OPTIONS.find((o) => o.value === filter.status)?.label ??
@@ -75,7 +342,7 @@ function MentorAttendanceTable({
     activeChips.push({
       key: "status",
       label,
-      clear: () => setFilter((f) => ({ ...f, status: "all" })),
+      clear: () => updateFilter({ ...filter, status: "all" }),
     });
   }
   if (filter.locationId && filter.locationId !== "all") {
@@ -84,12 +351,12 @@ function MentorAttendanceTable({
     activeChips.push({
       key: "location",
       label,
-      clear: () => setFilter((f) => ({ ...f, locationId: "all" })),
+      clear: () => updateFilter({ ...filter, locationId: "all" }),
     });
   }
 
   const resetFilter = () =>
-    setFilter({
+    updateFilter({
       date: todayWib,
       locationId: "all",
       status: "all",
@@ -103,10 +370,14 @@ function MentorAttendanceTable({
             {title}
           </h1>
           <p className="mt-1 text-[14px] text-text-secondary">
-            {unit?.name ?? "Non-ERP"} &nbsp;/&nbsp; {mentor?.fullName ?? "Arif Pratama"}
+            {unit?.name ?? "Non-ERP"} &nbsp;/&nbsp;{" "}
+            {mentor?.fullName ?? session?.user.fullName ?? "Mentor"}
           </p>
         </div>
-        <Button disabled={rows.length === 0} onClick={() => setExportOpen(true)}>
+        <Button
+          disabled={totalItems === 0}
+          onClick={() => setExportOpen(true)}
+        >
           <Download className="h-4 w-4" />
           Unduh Excel
         </Button>
@@ -120,7 +391,7 @@ function MentorAttendanceTable({
               <select
                 value={filter.date}
                 onChange={(e) =>
-                  setFilter((f) => ({ ...f, date: e.target.value }))
+                  updateFilter({ ...filter, date: e.target.value })
                 }
                 aria-label="Pilih tanggal"
                 className="h-[38px] appearance-none rounded-[8px] border border-border-control bg-white pl-9 pr-8 text-[13px] font-medium text-brand-navy focus:outline-none focus:border-brand-teal cursor-pointer"
@@ -158,7 +429,7 @@ function MentorAttendanceTable({
           </div>
 
           <span className="text-[13px] font-medium text-text-secondary tabular-nums">
-            {rows.length} peserta
+            {totalItems} peserta
           </span>
         </div>
 
@@ -175,66 +446,76 @@ function MentorAttendanceTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-border-default text-[14px]">
-              {rows.map((r) => (
-                <tr
-                  key={r.day.id}
-                  onClick={() => setSelectedRow(r)}
-                  className="hover:bg-surface-subtle transition-colors cursor-pointer"
-                >
-                  <td className="px-6 py-3.5">
-                    <div className="flex items-center gap-3">
-                      <UserAvatar name={r.intern.fullName} seed={r.intern.id} />
-                      <div>
-                        <p className="font-semibold text-text-primary leading-[19px]">
-                          {r.intern.fullName}
-                        </p>
-                        <p className="text-[12px] text-text-muted">
-                          {r.intern.internCode}
-                        </p>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3.5 text-text-primary">
-                    {r.location.id === "loc-kantor-pusat"
-                      ? r.location.name
-                      : `${r.location.name}, ${r.location.region}`}
-                  </td>
+              {loading ? (
+                <AttendanceSkeletonRows rows={pageSize} />
+              ) : errorMsg ? (
+                <tr>
                   <td
-                    className={`px-4 py-3.5 tabular-nums ${
-                      r.day.lateMinutes > 0
-                        ? "text-status-warning font-semibold"
-                        : "text-text-primary"
-                    }`}
-                    title={
-                      r.day.lateMinutes > 0
-                        ? `Terlambat ${r.day.lateMinutes} menit`
-                        : undefined
-                    }
+                    colSpan={6}
+                    className="px-6 py-12 text-center text-[14px] text-[#c93b2f]"
                   >
-                    {formatJamTitik(r.day.effectiveInTime)}
-                  </td>
-                  <td className="px-4 py-3.5 text-text-primary tabular-nums">
-                    {formatJamTitik(r.day.effectiveOutTime)}
-                  </td>
-                  <td className="px-4 py-3.5 text-[13px]">
-                    {r.day.hasJournal ? (
-                      <span className="font-semibold text-status-success">
-                        Terkirim
-                      </span>
-                    ) : (
-                      <span className="text-text-muted">Belum diisi</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3.5">
-                    <DailyStatusBadge
-                      status={r.day.dailyStatus}
-                      leaveStatus={r.day.leaveStatus}
-                      leaveRequestStatus={r.day.leaveRequestStatus}
-                    />
+                    {errorMsg}
                   </td>
                 </tr>
-              ))}
-              {rows.length === 0 && (
+              ) : rows.length > 0 ? (
+                rows.map((r) => (
+                  <tr
+                    key={r.id}
+                    onClick={() => setSelectedRow(r)}
+                    className="hover:bg-surface-subtle transition-colors cursor-pointer"
+                  >
+                    <td className="px-6 py-3.5">
+                      <div className="flex items-center gap-3">
+                        <UserAvatar name={r.internName} seed={r.internId} />
+                        <div>
+                          <p className="font-semibold text-text-primary leading-[19px]">
+                            {r.internName}
+                          </p>
+                          <p className="text-[12px] text-text-muted">
+                            {r.internCode}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3.5 text-text-primary">
+                      {r.locationLabel}
+                    </td>
+                    <td
+                      className={`px-4 py-3.5 tabular-nums ${
+                        r.lateMinutes > 0
+                          ? "text-status-warning font-semibold"
+                          : "text-text-primary"
+                      }`}
+                      title={
+                        r.lateMinutes > 0
+                          ? `Terlambat ${r.lateMinutes} menit`
+                          : undefined
+                      }
+                    >
+                      {formatJamTitik(r.effectiveInTime)}
+                    </td>
+                    <td className="px-4 py-3.5 text-text-primary tabular-nums">
+                      {formatJamTitik(r.effectiveOutTime)}
+                    </td>
+                    <td className="px-4 py-3.5 text-[13px]">
+                      {r.hasJournal ? (
+                        <span className="font-semibold text-status-success">
+                          Terkirim
+                        </span>
+                      ) : (
+                        <span className="text-text-muted">Belum diisi</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <DailyStatusBadge
+                        status={r.dailyStatus}
+                        leaveStatus={r.leaveStatus}
+                        leaveRequestStatus={r.leaveRequestStatus}
+                      />
+                    </td>
+                  </tr>
+                ))
+              ) : (
                 <tr>
                   <td colSpan={6} className="px-6 py-14 text-center">
                     <p className="text-[14px] font-medium text-brand-navy">
@@ -256,11 +537,11 @@ function MentorAttendanceTable({
         </div>
 
         <DataPagination
-          currentPage={1}
-          pageSize={20}
-          totalItems={rows.length}
+          currentPage={page}
+          pageSize={pageSize}
+          totalItems={totalItems}
           itemLabel="peserta"
-          onPageChange={() => {}}
+          onPageChange={setPage}
         />
       </div>
 
@@ -279,23 +560,23 @@ function MentorAttendanceTable({
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <UserAvatar
-                      name={selectedRow.intern.fullName}
-                      seed={selectedRow.intern.id}
+                      name={selectedRow.internName}
+                      seed={selectedRow.internId}
                       size="lg"
                     />
                     <div>
                       <p className="text-[16px] font-bold text-brand-navy">
-                        {selectedRow.intern.fullName}
+                        {selectedRow.internName}
                       </p>
                       <p className="text-[13px] text-text-muted">
-                        {selectedRow.intern.internCode} / {selectedRow.unit.name}
+                        {selectedRow.internCode} / {selectedRow.unitName}
                       </p>
                     </div>
                   </div>
                   <DailyStatusBadge
-                    status={selectedRow.day.dailyStatus}
-                    leaveStatus={selectedRow.day.leaveStatus}
-                    leaveRequestStatus={selectedRow.day.leaveRequestStatus}
+                    status={selectedRow.dailyStatus}
+                    leaveStatus={selectedRow.leaveStatus}
+                    leaveRequestStatus={selectedRow.leaveRequestStatus}
                   />
                 </div>
 
@@ -303,22 +584,22 @@ function MentorAttendanceTable({
                   <div>
                     <p className="text-text-muted">Tanggal</p>
                     <p className="mt-0.5 font-semibold text-brand-navy">
-                      {formatTanggalPanjang(selectedRow.day.date)}
+                      {formatTanggalPanjang(selectedRow.date)}
                     </p>
                   </div>
                   <div>
                     <p className="text-text-muted">Lokasi</p>
                     <p className="mt-0.5 font-semibold text-brand-navy">
-                      {selectedRow.location.name}, {selectedRow.location.region}
+                      {selectedRow.locationLabel}
                     </p>
                   </div>
                   <div>
                     <p className="text-text-muted">Masuk</p>
                     <p className="mt-0.5 font-semibold text-brand-navy tabular-nums">
-                      {formatJamTitik(selectedRow.day.effectiveInTime)}
-                      {selectedRow.day.lateMinutes > 0 && (
+                      {formatJamTitik(selectedRow.effectiveInTime)}
+                      {selectedRow.lateMinutes > 0 && (
                         <span className="ml-1.5 text-[11px] font-semibold text-status-warning">
-                          (Terlambat {selectedRow.day.lateMinutes} mnt)
+                          (Terlambat {selectedRow.lateMinutes} mnt)
                         </span>
                       )}
                     </p>
@@ -326,20 +607,20 @@ function MentorAttendanceTable({
                   <div>
                     <p className="text-text-muted">Pulang</p>
                     <p className="mt-0.5 font-semibold text-brand-navy tabular-nums">
-                      {formatJamTitik(selectedRow.day.effectiveOutTime)}
+                      {formatJamTitik(selectedRow.effectiveOutTime)}
                     </p>
                   </div>
                   <div>
                     <p className="text-text-muted">Jurnal</p>
                     <p className="mt-0.5 font-semibold text-brand-navy">
-                      {selectedRow.day.hasJournal ? "Sudah dikirim" : "Belum diisi"}
+                      {selectedRow.hasJournal ? "Sudah dikirim" : "Belum diisi"}
                     </p>
                   </div>
                   <div>
                     <p className="text-text-muted">Pengajuan</p>
                     <p className="mt-0.5 font-semibold text-brand-navy">
-                      {selectedRow.openReview?.typeLabel ??
-                        selectedRow.openLeave?.leaveTypeLabel ??
+                      {selectedRow.openReviewLabel ??
+                        selectedRow.openLeaveLabel ??
                         "Tidak ada"}
                     </p>
                   </div>
@@ -349,21 +630,21 @@ function MentorAttendanceTable({
                 <Button variant="outline" onClick={() => setSelectedRow(null)}>
                   Kembali
                 </Button>
-                {selectedRow.openReview ? (
+                {selectedRow.openReviewId ? (
                   <Button asChild onClick={() => setSelectedRow(null)}>
-                    <Link href={`/mentor/reviews/${selectedRow.openReview.id}`}>
+                    <Link href={`/mentor/reviews/${selectedRow.openReviewId}`}>
                       Tinjau kasus
                     </Link>
                   </Button>
-                ) : selectedRow.openLeave ? (
+                ) : selectedRow.openLeaveId ? (
                   <Button asChild onClick={() => setSelectedRow(null)}>
-                    <Link href={`/mentor/leaves/${selectedRow.openLeave.id}`}>
+                    <Link href={`/mentor/leaves/${selectedRow.openLeaveId}`}>
                       Tinjau pengajuan
                     </Link>
                   </Button>
-                ) : selectedRow.journal ? (
+                ) : selectedRow.journalId ? (
                   <Button asChild onClick={() => setSelectedRow(null)}>
-                    <Link href={`/mentor/journals/${selectedRow.journal.id}`}>
+                    <Link href={`/mentor/journals/${selectedRow.journalId}`}>
                       Lihat jurnal
                     </Link>
                   </Button>
@@ -382,7 +663,7 @@ function MentorAttendanceTable({
         units={db.units}
         mentors={[]}
         locations={db.locations}
-        onApply={(next) => setFilter(next)}
+        onApply={(next) => updateFilter(next)}
         onReset={resetFilter}
       />
 
@@ -391,7 +672,9 @@ function MentorAttendanceTable({
         onOpenChange={setExportOpen}
         date={filter.date}
         scopeLabel={`Bimbingan ${mentor?.fullName ?? "Mentor"} · ${formatTanggalPendek(filter.date)}`}
-        rows={rows}
+        rows={[]}
+        totalCount={totalItems}
+        filter={filter}
         filenamePrefix="rekap-presensi-mentor"
       />
     </div>
@@ -400,9 +683,14 @@ function MentorAttendanceTable({
 
 export function MentorAttendanceView({ title }: { title: string }) {
   return (
-    <Suspense fallback={<div className="text-[14px] text-text-muted">Memuat data bimbingan...</div>}>
+    <Suspense
+      fallback={
+        <div className="text-[14px] text-text-muted">
+          Memuat data bimbingan...
+        </div>
+      }
+    >
       <MentorAttendanceTable title={title} />
     </Suspense>
   );
 }
-

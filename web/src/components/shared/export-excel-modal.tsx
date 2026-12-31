@@ -20,6 +20,7 @@ interface ExportExcelModalProps {
   date: string;
   scopeLabel: string;
   rows: AttendanceRowDTO[];
+  totalCount?: number;
   filenamePrefix: string;
   filter?: Partial<AttendanceFilter>;
   allowPdf?: boolean;
@@ -31,10 +32,12 @@ export function ExportExcelModal({
   date,
   scopeLabel,
   rows,
+  totalCount,
   filenamePrefix,
   filter,
   allowPdf = true,
 }: ExportExcelModalProps) {
+  const effectiveCount = totalCount ?? rows.length;
   const { downloadAttendanceXlsx, downloadAttendancePdf } = useAppStore();
   const [doneFile, setDoneFile] = useState<string | null>(null);
   const [submittingFormat, setSubmittingFormat] = useState<"xlsx" | "pdf" | null>(null);
@@ -85,7 +88,7 @@ export function ExportExcelModal({
             </h3>
             <p className="mt-1.5 text-[14px] text-text-secondary">
               Berkas <span className="font-semibold text-text-primary">{doneFile}</span> berisi{" "}
-              <span className="font-semibold">{rows.length} baris</span> telah disimpan dan tercatat pada log audit.
+              <span className="font-semibold">{effectiveCount} baris</span> telah disimpan dan tercatat pada log audit.
             </p>
             <Button className="mt-6 w-full sm:w-auto" onClick={() => handleClose(false)}>
               Kembali ke rekap
@@ -111,7 +114,7 @@ export function ExportExcelModal({
                 <div>
                   <p className="text-text-muted">Peserta</p>
                   <p className="mt-0.5 font-semibold text-brand-navy tabular-nums">
-                    {rows.length} orang
+                    {effectiveCount} orang
                   </p>
                 </div>
                 <div>
@@ -152,7 +155,7 @@ export function ExportExcelModal({
               {allowPdf && (
                 <Button
                   variant="outline"
-                  disabled={rows.length === 0 || submittingFormat !== null}
+                  disabled={effectiveCount === 0 || submittingFormat !== null}
                   onClick={() => handleExport("pdf")}
                 >
                   <FileText className="h-4 w-4" />
@@ -160,7 +163,7 @@ export function ExportExcelModal({
                 </Button>
               )}
               <Button
-                disabled={rows.length === 0 || submittingFormat !== null}
+                disabled={effectiveCount === 0 || submittingFormat !== null}
                 onClick={() => handleExport("xlsx")}
               >
                 <Download className="h-4 w-4" />
