@@ -21,8 +21,8 @@ export default function LoginPage() {
   const router = useRouter();
   const { login } = useAppStore();
 
-  const [email, setEmail] = useState("dina.lestari@timah.example");
-  const [password, setPassword] = useState("password123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -44,16 +44,6 @@ export default function LoginPage() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const fillDemo = (role: "admin" | "mentor") => {
-    setErrorMsg(null);
-    if (role === "admin") {
-      setEmail("dina.lestari@timah.example");
-    } else {
-      setEmail("arif@timah.example");
-    }
-    setPassword("password123");
   };
 
   return (
@@ -187,28 +177,6 @@ export default function LoginPage() {
               {!submitting && <ArrowRight className="h-[18px] w-[18px]" />}
             </Button>
           </form>
-
-          <div className="mt-8 border-t border-border-default pt-5">
-            <p className="text-[12px] font-medium text-text-muted mb-2.5">
-              Akun simulasi demo (kata sandi: <code className="font-semibold text-text-primary">password123</code>)
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => fillDemo("admin")}
-                className="rounded-[7px] border border-border-control bg-white px-3 py-1.5 text-[12px] font-semibold text-brand-navy hover:bg-surface-subtle cursor-pointer"
-              >
-                Admin · Dina Lestari
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo("mentor")}
-                className="rounded-[7px] border border-border-control bg-white px-3 py-1.5 text-[12px] font-semibold text-brand-teal hover:bg-surface-subtle cursor-pointer"
-              >
-                Mentor · Arif Pratama
-              </button>
-            </div>
-          </div>
         </div>
 
         <footer className="mt-8 text-center text-[13px] font-medium text-text-secondary">
