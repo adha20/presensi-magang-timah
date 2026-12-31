@@ -22,6 +22,7 @@ interface ExportExcelModalProps {
   rows: AttendanceRowDTO[];
   filenamePrefix: string;
   filter?: Partial<AttendanceFilter>;
+  allowPdf?: boolean;
 }
 
 export function ExportExcelModal({
@@ -32,6 +33,7 @@ export function ExportExcelModal({
   rows,
   filenamePrefix,
   filter,
+  allowPdf = true,
 }: ExportExcelModalProps) {
   const { downloadAttendanceXlsx, downloadAttendancePdf } = useAppStore();
   const [doneFile, setDoneFile] = useState<string | null>(null);
@@ -118,7 +120,9 @@ export function ExportExcelModal({
                 </div>
                 <div>
                   <p className="text-text-muted">Format berkas</p>
-                  <p className="mt-0.5 font-semibold text-brand-navy">Excel (.xlsx) / PDF (.pdf)</p>
+                  <p className="mt-0.5 font-semibold text-brand-navy">
+                    {allowPdf ? "Excel (.xlsx) / PDF (.pdf)" : "Excel (.xlsx)"}
+                  </p>
                 </div>
               </div>
 
@@ -145,14 +149,16 @@ export function ExportExcelModal({
               <Button variant="outline" onClick={() => handleClose(false)} disabled={submittingFormat !== null}>
                 Batal
               </Button>
-              <Button
-                variant="outline"
-                disabled={rows.length === 0 || submittingFormat !== null}
-                onClick={() => handleExport("pdf")}
-              >
-                <FileText className="h-4 w-4" />
-                {submittingFormat === "pdf" ? "Menyiapkan PDF..." : "Unduh PDF"}
-              </Button>
+              {allowPdf && (
+                <Button
+                  variant="outline"
+                  disabled={rows.length === 0 || submittingFormat !== null}
+                  onClick={() => handleExport("pdf")}
+                >
+                  <FileText className="h-4 w-4" />
+                  {submittingFormat === "pdf" ? "Menyiapkan PDF..." : "Unduh PDF"}
+                </Button>
+              )}
               <Button
                 disabled={rows.length === 0 || submittingFormat !== null}
                 onClick={() => handleExport("xlsx")}

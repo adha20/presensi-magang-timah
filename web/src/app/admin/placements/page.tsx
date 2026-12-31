@@ -207,8 +207,6 @@ function PlacementsInner() {
       setUnitId("");
       setMentorId("");
       setBaseLocationId("");
-      setStartDate("");
-      setEndDate("");
     } else {
       setFieldLocId("");
       setFieldStart("");
@@ -334,54 +332,26 @@ function PlacementsInner() {
             </div>
 
             {tab === "base" ? (
-              <>
-                <div className="space-y-1.5">
-                  <Label>Lokasi dasar</Label>
-                  <div className="relative">
-                    <Select
-                      value={baseLocationId}
-                      onValueChange={setBaseLocationId}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {db.locations.map((l) => (
-                          <SelectItem key={l.id} value={l.id}>
-                            {l.name}, {l.region}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+              <div className="space-y-1.5">
+                <Label>Lokasi dasar</Label>
+                <div className="relative">
+                  <Select
+                    value={baseLocationId}
+                    onValueChange={setBaseLocationId}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {db.locations.map((l) => (
+                        <SelectItem key={l.id} value={l.id}>
+                          {l.name}, {l.region}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pl-start">Tanggal mulai</Label>
-                    <Input
-                      id="pl-start"
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="pl-end">Tanggal selesai</Label>
-                    <Input
-                      id="pl-end"
-                      type="date"
-                      value={endDate}
-                      onChange={(e) => setEndDate(e.target.value)}
-                      required
-                    />
-                  </div>
-                </div>
-                <p className="text-[13px] text-text-secondary">
-                  Tanggal harus sesuai dengan periode magang peserta.
-                </p>
-              </>
+              </div>
             ) : (
               <>
                 <div className="space-y-1.5">

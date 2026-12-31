@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, Eye, EyeOff, Loader2, Sparkles } from "lucide-react";
+import { CheckCircle2, Eye, EyeOff, Loader2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -78,16 +78,6 @@ export function AddInternModal({
     setCreatedName(null);
     setCreatedInternId(null);
     setSubmitting(false);
-  };
-
-  const handleFillDemo = () => {
-    const code = generateNextInternCode(db.users);
-    setFullName("Siti Rahmawati");
-    setEmail(`siti.${code.toLowerCase()}@magang.example`);
-    setPassword("Timah2026!");
-    setStartDate("2026-12-01");
-    setEndDate("2027-01-31");
-    setErrorMsg(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -256,25 +246,19 @@ export function AddInternModal({
               )}
             </div>
 
-            <DialogFooter className="justify-between">
-              <Button type="button" variant="ghost" size="sm" onClick={handleFillDemo}>
-                <Sparkles className="h-3.5 w-3.5 text-brand-teal" />
-                Isi contoh data
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={submitting}
+                onClick={() => handleClose(false)}
+              >
+                Batal
               </Button>
-              <div className="flex items-center gap-2.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={submitting}
-                  onClick={() => handleClose(false)}
-                >
-                  Batal
-                </Button>
-                <Button type="submit" disabled={submitting}>
-                  {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {submitting ? "Menyimpan..." : "Simpan peserta"}
-                </Button>
-              </div>
+              <Button type="submit" disabled={submitting}>
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                {submitting ? "Menyimpan..." : "Simpan peserta"}
+              </Button>
             </DialogFooter>
           </form>
         )}

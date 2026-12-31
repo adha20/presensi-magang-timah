@@ -4,15 +4,16 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
+  AlertCircle,
   ArrowLeft,
   BookOpenText,
   Check,
+  CheckCircle2,
   Eye,
   Image as ImageIcon,
   Loader2,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { formatJamTitik, formatTanggalPanjang } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared/user-avatar";
@@ -39,6 +40,12 @@ export default function MentorReviewDetailPage() {
   const [decisionType, setDecisionType] = useState<
     "approved" | "rejected" | null
   >(null);
+  const [resultDialog, setResultDialog] = useState<{
+    variant: "success" | "error";
+    title: string;
+    description: string;
+    redirectOnClose?: boolean;
+  } | null>(null);
 
   const req = db.reviewRequests.find((r) => r.id === params.id);
   if (!req) {
@@ -95,15 +102,30 @@ export default function MentorReviewDetailPage() {
       reason,
     });
     if (!res.ok) {
-      toast.error(res.message);
+      setResultDialog({
+        variant: "error",
+        title: "Gagal menyimpan keputusan",
+        description: res.message,
+      });
       return;
     }
-    toast.success(
-      decision === "approved"
-        ? "Pengajuan berhasil disetujui."
-        : "Pengajuan berhasil ditolak."
-    );
-    router.push("/mentor/reviews");
+    setResultDialog({
+      variant: "success",
+      title: decision === "approved" ? "Pengajuan disetujui" : "Pengajuan ditolak",
+      description:
+        decision === "approved"
+          ? `Pengajuan ${req.typeLabel.toLowerCase()} dari ${intern?.fullName ?? "peserta"} telah disetujui.`
+          : `Pengajuan ${req.typeLabel.toLowerCase()} dari ${intern?.fullName ?? "peserta"} telah ditolak.`,
+      redirectOnClose: true,
+    });
+  };
+
+  const handleCloseResultDialog = () => {
+    const shouldRedirect = resultDialog?.redirectOnClose;
+    setResultDialog(null);
+    if (shouldRedirect) {
+      router.push("/mentor/reviews");
+    }
   };
 
   return (
@@ -377,6 +399,46 @@ export default function MentorReviewDetailPage() {
         }
         onConfirm={handleDecision}
       />
+
+      {/* Modal Pop-up Hasil Keputusan (Tengah) */}
+      <Dialog
+        open={Boolean(resultDialog)}
+        onOpenChange={(v) => {
+          if (!v) handleCloseResultDialog();
+        }}
+      >
+        <DialogContent className="max-w-[440px]">
+          {resultDialog && (
+            <div className="px-8 py-9 text-center">
+              <div
+                className={
+                  resultDialog.variant === "success"
+                    ? "mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-status-success-bg text-status-success"
+                    : "mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-status-danger-bg text-[#c93b2f]"
+                }
+              >
+                {resultDialog.variant === "success" ? (
+                  <CheckCircle2 className="h-7 w-7" />
+                ) : (
+                  <AlertCircle className="h-7 w-7" />
+                )}
+              </div>
+              <DialogTitle className="mt-4 text-[19px] font-bold text-brand-navy">
+                {resultDialog.title}
+              </DialogTitle>
+              <p className="mt-1.5 text-[14px] leading-[21px] text-text-secondary">
+                {resultDialog.description}
+              </p>
+              <Button
+                className="mt-6 min-w-[150px]"
+                onClick={handleCloseResultDialog}
+              >
+                {resultDialog.redirectOnClose ? "Kembali ke daftar" : "Tutup"}
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
