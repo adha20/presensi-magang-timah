@@ -25,6 +25,8 @@ export async function GET(request: NextRequest) {
   const locationIdFilter = url.searchParams.get("locationId");
   const page = Math.max(1, Number(url.searchParams.get("page") || "1"));
   const pageSize = Math.min(500, Math.max(1, Number(url.searchParams.get("pageSize") || "30")));
+  const mode = url.searchParams.get("mode");
+  const includeJournalCount = url.searchParams.get("includeJournalCount") === "1";
 
   // Tentukan cakupan internship sesuai peran
   let internQuery = db
@@ -55,10 +57,146 @@ export async function GET(request: NextRequest) {
 
   const placementIds = (placements ?? []).map((p: { id: string }) => p.id);
   if (placementIds.length === 0) {
+    if (mode === "paged") {
+      return apiSuccess({
+        items: [],
+        journalSubmittedCount: 0,
+        pagination: { page, pageSize, total: 0, totalPages: 1 }
+      });
+    }
     return apiSuccess({
       summary: computeAttendanceSummary([]),
       items: [],
       pagination: { page, pageSize, total: 0 }
+    });
+  }
+
+  if (mode === "paged") {
+    const safePageSize = Math.min(100, Math.max(1, pageSize));
+    const from = (page - 1) * safePageSize;
+    const to = from + safePageSize - 1;
+
+    let pagedQuery = db
+      .from("attendance_days")
+      .select(
+        `
+        id, internship_id, work_date_wib, daily_status, late_minutes, is_corrected, location_snapshot_id, location_snapshot_name, location_snapshot_lat, location_snapshot_lng, location_snapshot_radius, effective_in_event_id, effective_out_event_id,
+        daily_logs(*, log_comments(*, mentor:profiles(full_name)))
+      `,
+        { count: "exact" }
+      )
+      .in("internship_id", placementIds)
+      .order("work_date_wib", { ascending: false })
+      .order("id", { ascending: true });
+
+    if (dateFrom) {
+      pagedQuery = pagedQuery.gte("work_date_wib", dateFrom);
+    }
+    if (dateTo) {
+      pagedQuery = pagedQuery.lte("work_date_wib", dateTo);
+    }
+    if (locationIdFilter && locationIdFilter !== "all") {
+      pagedQuery = pagedQuery.eq("location_snapshot_id", locationIdFilter);
+    }
+    if (statusFilter && statusFilter !== "all") {
+      if (statusFilter === "hadir") {
+        pagedQuery = pagedQuery.not("effective_in_event_id", "is", null);
+      } else if (statusFilter === "terlambat") {
+        pagedQuery = pagedQuery.gt("late_minutes", 0);
+      } else if (statusFilter === "izin_sakit") {
+        pagedQuery = pagedQuery.in("daily_status", ["izin_disetujui", "sakit_disetujui"]);
+      } else {
+        pagedQuery = pagedQuery.eq("daily_status", statusFilter);
+      }
+    }
+
+    const { data: pagedRows, count, error: pdErr } = await pagedQuery.range(from, to);
+    if (pdErr) {
+      return apiError(500, "ATTENDANCE_DAYS_QUERY_FAILED", pdErr.message);
+    }
+
+    const rows = pagedRows ?? [];
+    const pagedDayIds = rows.map((r) => r.id);
+    const pagedPlacementIds = Array.from(new Set(rows.map((r) => r.internship_id)));
+
+    const [eventsByDay, openReviewsRes, openLeavesRes, journalCountRes] = await Promise.all([
+      fetchEventsGroupedByDay(pagedDayIds),
+      pagedDayIds.length > 0
+        ? db
+            .from("review_requests")
+            .select("id, attendance_day_id, request_type")
+            .in("attendance_day_id", pagedDayIds)
+            .eq("status", "pending")
+        : Promise.resolve({ data: [] }),
+      pagedPlacementIds.length > 0 && dateFrom && dateTo
+        ? db
+            .from("leave_requests")
+            .select("id, internship_id, leave_type, start_date, end_date, status")
+            .in("internship_id", pagedPlacementIds)
+            .neq("status", "rejected")
+            .lte("start_date", dateTo)
+            .gte("end_date", dateFrom)
+        : Promise.resolve({ data: [] }),
+      includeJournalCount
+        ? (() => {
+            let jQuery = db
+              .from("attendance_days")
+              .select("id, daily_logs!inner(id)", {
+                count: "exact",
+                head: true
+              })
+              .in("internship_id", placementIds);
+            if (dateFrom) jQuery = jQuery.gte("work_date_wib", dateFrom);
+            if (dateTo) jQuery = jQuery.lte("work_date_wib", dateTo);
+            return jQuery;
+          })()
+        : Promise.resolve({ count: 0 })
+    ]);
+
+    const openReviewByDay = new Map<string, { id: string; request_type: string }>();
+    for (const rv of openReviewsRes.data ?? []) {
+      if (!openReviewByDay.has(rv.attendance_day_id)) {
+        openReviewByDay.set(rv.attendance_day_id, rv);
+      }
+    }
+
+    const leavesByPlacement = new Map<
+      string,
+      Array<{ id: string; leave_type: string; start_date: string; end_date: string; status: string }>
+    >();
+    for (const lv of openLeavesRes.data ?? []) {
+      const list = leavesByPlacement.get(lv.internship_id) ?? [];
+      list.push(lv);
+      leavesByPlacement.set(lv.internship_id, list);
+    }
+
+    const placementMap = new Map(placements!.map((p: { id: string }) => [p.id, p]));
+    const items = rows.map((row) => {
+      const p = placementMap.get(row.internship_id) as Record<string, unknown> | undefined;
+      const matchingLeaves = (leavesByPlacement.get(row.internship_id) ?? []).filter(
+        (lv) => lv.start_date <= row.work_date_wib && lv.end_date >= row.work_date_wib
+      );
+      const pendingLeave = matchingLeaves.find((lv) => lv.status === "pending") ?? null;
+      const anyLeave = pendingLeave ?? matchingLeaves[0] ?? null;
+      return {
+        ...row,
+        attendance_events: eventsByDay.get(row.id) ?? [],
+        placement: p ?? null,
+        open_review: openReviewByDay.get(row.id) ?? null,
+        matching_leave: anyLeave
+      };
+    });
+
+    const total = count ?? 0;
+    return apiSuccess({
+      items,
+      journalSubmittedCount: journalCountRes.count ?? 0,
+      pagination: {
+        page,
+        pageSize: safePageSize,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / safePageSize))
+      }
     });
   }
 
