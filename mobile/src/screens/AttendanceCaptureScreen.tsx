@@ -1,376 +1,215 @@
-import React, { useEffect, useRef, useState } from "react";
-import {
-  Image,
-  Linking,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View
-} from "react-native";
+import React, { useRef, useState } from "react";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { CameraView, useCameraPermissions } from "expo-camera";
-import * as Location from "expo-location";
+import { CameraStage, PhotoPreview, type Photo } from "@/features/mobile-core/capture/CameraStage";
+import { withDeadline } from "@/features/mobile-core/capture/deadline";
 import * as Crypto from "expo-crypto";
-import { useNavigation, useRoute } from "@react-navigation/native";
+import { useNavigation, useRoute, usePreventRemove } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useAuth } from "@/context/AuthContext";
-import { ApiHttpError, checkApiHealth, mobileApiFetch } from "@/lib/api";
+import { ApiHttpError, mobileApiFetch } from "@/lib/api";
 import type { RootStackParamList } from "@/navigation/types";
-import type { AttendanceSubmitResponse } from "@/types/api";
+import type { AttendanceListResponse, AttendanceSubmitResponse } from "@/types/api";
 import { COLORS } from "@/theme/tokens";
-import { InfoBanner, OutlineButton, PrimaryButton } from "@/components/UiPrimitives";
+import { OutlineButton, PrimaryButton } from "@/components/UiPrimitives";
 import { RadiusRingCard } from "@/components/CoastalArt";
+import { resolveEffectiveTimeLabel } from "@/utils/format";
+import { Action, CaptureNotice, CapturePage, PermissionPanel, s, type NoticeKind } from "@/features/mobile-core/capture/CaptureUi";
+import { useCapturePermission } from "@/features/mobile-core/capture/useCapturePermission";
+import { checkRecording, confirmed, gpsErrors } from "@/features/mobile-core/capture/rules";
+import { readPhoto } from "@/features/mobile-core/capture/photo";
+import { measureGps } from "@/features/mobile-core/capture/gps";
 
-type CaptureStep = "permission" | "denied" | "camera" | "preview" | "done" | "network_unknown" | "gps_failed";
+type Sample = Awaited<ReturnType<typeof measureGps>>;
 
 export function AttendanceCaptureScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, "AttendanceCapture">>();
   const mode = route.params.mode;
   const { meToday, refreshToday } = useAuth();
-
-  const cameraRef = useRef<CameraView | null>(null);
-  const [camPermission, requestCamPermission] = useCameraPermissions();
-  const [step, setStep] = useState<CaptureStep>("permission");
-  const [photoUri, setPhotoUri] = useState<string | null>(null);
-  const [photoBase64, setPhotoBase64] = useState<string | null>(null);
-  const [gpsSample, setGpsSample] = useState<{
-    lat: number;
-    lng: number;
-    accuracy: number;
-    sampledAtIso: string;
-    isMock: boolean;
-  } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [checkingHealth, setCheckingHealth] = useState(false);
-  const [healthNote, setHealthNote] = useState<string | null>(null);
-  const [idempotencyKey, setIdempotencyKey] = useState(() => Crypto.randomUUID());
+  const permission = useCapturePermission();
+  const [step, setStep] = useState<"camera" | "preview" | "gps_failed" | "done">("camera");
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [gpsSample, setGpsSample] = useState<Sample | null>(null);
   const [result, setResult] = useState<AttendanceSubmitResponse | null>(null);
   const [errorInfo, setErrorInfo] = useState<{ code: string; message: string } | null>(null);
+  const [recordedTime, setRecordedTime] = useState<string>();
+  const [notice, setNotice] = useState<NoticeKind | null>(null);
+  const [busy, setBusy] = useState("");
+  const lock = useRef(false);
+  const attempt = useRef<{ key: string; gps: Sample; date: string } | null>(null);
+  const [retry, setRetry] = useState(false);
+  const back = () => navigation.goBack();
+  usePreventRemove(!!busy, () => {});
 
-  useEffect(() => {
-    async function checkExisting() {
-      const locPerm = await Location.getForegroundPermissionsAsync();
-      if (camPermission?.granted && locPerm.granted) {
-        setStep("camera");
-      }
+  async function run(label: string, operation: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(label);
+    setErrorInfo(null);
+    try {
+      await operation();
+    } catch (err) {
+      setErrorInfo({ code: "LOCAL", message: err instanceof Error ? err.message : "Silakan coba lagi." });
+    } finally {
+      lock.current = false;
+      setBusy("");
     }
-    void checkExisting();
-  }, [camPermission?.granted]);
+  }
 
-  async function requestPermissionsAndProceed() {
-    const camRes = await requestCamPermission();
-    const locRes = await Location.requestForegroundPermissionsAsync();
-    if (!camRes.granted || !locRes.granted) {
-      setStep("denied");
-      return;
-    }
+  function retake() {
+    if (lock.current) return;
+    attempt.current = null;
+    setRecordedTime(undefined);
+    setNotice(null);
+    setErrorInfo(null);
+    setPhoto(null);
+    setGpsSample(null);
+    setRetry(false);
+    setLoaded(false);
     setStep("camera");
   }
 
-  async function capturePhotoAndLocation() {
-    if (!cameraRef.current) return;
-    setErrorInfo(null);
-    const pic = await cameraRef.current.takePictureAsync({
-      quality: 0.45,
-      base64: true,
-      skipProcessing: false
-    });
-    if (!pic?.uri) {
-      setErrorInfo({ code: "CAPTURE_FAILED", message: "Gagal mengambil foto dari kamera." });
-      return;
-    }
-    const normalizedUri =
-      pic.uri.startsWith("file://") || pic.uri.startsWith("content://")
-        ? pic.uri
-        : `file://${pic.uri}`;
-    setPhotoUri(normalizedUri);
-    setPhotoBase64(pic.base64 ?? null);
-    setIdempotencyKey(Crypto.randomUUID());
-
-    const loc = await Location.getCurrentPositionAsync({
-      accuracy: Location.Accuracy.High
-    });
-    setGpsSample({
-      lat: loc.coords.latitude,
-      lng: loc.coords.longitude,
-      accuracy: loc.coords.accuracy ?? 25,
-      sampledAtIso: new Date(loc.timestamp || Date.now()).toISOString(),
-      isMock: Boolean(loc.mocked)
-    });
-    setStep("preview");
-  }
-
-  async function reMeasureGps() {
-    try {
-      const loc = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.High
-      });
-      setGpsSample({
-        lat: loc.coords.latitude,
-        lng: loc.coords.longitude,
-        accuracy: loc.coords.accuracy ?? 25,
-        sampledAtIso: new Date(loc.timestamp || Date.now()).toISOString(),
-        isMock: Boolean(loc.mocked)
-      });
-      setErrorInfo(null);
+  function reMeasureGps() {
+    void run("Mengukur lokasi…", async () => {
+      setGpsSample(await measureGps());
+      attempt.current = null;
+      setRetry(false);
       setStep("preview");
-    } catch (err) {
-      setErrorInfo({ code: "GPS_ERROR", message: (err as Error).message });
-    }
+    });
   }
 
-  async function submitAttendance() {
-    if (!photoUri || !gpsSample) return;
-    setSubmitting(true);
-    setErrorInfo(null);
-    setHealthNote(null);
-    const endpoint = mode === "in" ? "/api/v1/attendance/in" : "/api/v1/attendance/out";
+  async function showRecorded(date: string) {
+    setNotice("received");
+    if (!date) return;
     try {
-      let res: AttendanceSubmitResponse;
-      try {
-        const form = new FormData();
-        form.append("photo", {
-          uri: photoUri,
-          name: `presensi_${mode}.jpg`,
-          type: "image/jpeg"
-        } as unknown as Blob);
-        form.append("lat", String(gpsSample.lat));
-        form.append("lng", String(gpsSample.lng));
-        form.append("accuracy", String(gpsSample.accuracy));
-        form.append("sampled_at", gpsSample.sampledAtIso);
-        form.append("is_mock", String(gpsSample.isMock));
-
-        res = await mobileApiFetch<AttendanceSubmitResponse>(endpoint, {
-          method: "POST",
-          body: form,
-          idempotencyKey
-        });
-      } catch (firstErr) {
-        if (
-          firstErr instanceof ApiHttpError &&
-          firstErr.status === 0 &&
-          photoBase64
-        ) {
-          const health = await checkApiHealth();
-          if (!health.ok) {
-            throw new ApiHttpError(0, firstErr.code, `${firstErr.message}\n${health.message}`);
-          }
-          // Server hidup tetapi upload multipart/FormData gagal di perangkat -> kirim ulang JSON Base64 dengan Idempotency-Key sama
-          res = await mobileApiFetch<AttendanceSubmitResponse>(endpoint, {
-            method: "POST",
-            body: {
-              photoBase64,
-              lat: gpsSample.lat,
-              lng: gpsSample.lng,
-              accuracy: gpsSample.accuracy,
-              sampled_at: gpsSample.sampledAtIso,
-              is_mock: gpsSample.isMock
-            },
-            idempotencyKey,
-            timeoutMs: 35000
-          });
-        } else {
-          throw firstErr;
-        }
-      }
-
-      setResult(res);
-      await refreshToday();
-      setStep("done");
-    } catch (err) {
-      if (err instanceof ApiHttpError) {
-        if (err.status === 0 || err.status >= 500) {
-          setErrorInfo({ code: err.code, message: err.message });
-          setStep("network_unknown");
-        } else if (err.status === 422) {
-          setErrorInfo({ code: err.code, message: err.message });
-          setStep("gps_failed");
-        } else {
-          setErrorInfo({ code: err.code, message: err.message });
-        }
-      } else {
-        setErrorInfo({ code: "UNKNOWN", message: (err as Error).message });
-      }
-    } finally {
-      setSubmitting(false);
+      const list = await withDeadline(mobileApiFetch<AttendanceListResponse>(
+        "/api/v1/attendance?dateFrom=" + date + "&dateTo=" + date
+      ), 15000);
+      const day = list.items.find(item => item.work_date_wib === date);
+      if (!day) return;
+      const id = mode === "in" ? day.effective_in_event_id : day.effective_out_event_id;
+      const time = resolveEffectiveTimeLabel(day.attendance_events, id, mode);
+      if (/^\d{2}\.\d{2}$/.test(time)) setRecordedTime(time);
+    } catch {
+      // Recording was already confirmed. A missing timestamp must never unlock retry.
     }
   }
 
-  async function runQuickHealthTest() {
-    setCheckingHealth(true);
-    try {
-      const h = await checkApiHealth();
-      setHealthNote(h.message);
-    } finally {
-      setCheckingHealth(false);
-    }
-  }
-
-  async function checkServerStatusAfterTimeout() {
-    setSubmitting(true);
-    const refreshed = await refreshToday();
-    setSubmitting(false);
-    if (!refreshed) return;
-    const recorded = mode === "in" ? refreshed.today.hasCheckedIn : refreshed.today.hasCheckedOut;
-    if (recorded) {
-      navigation.goBack();
+  async function verifyAttempt() {
+    const previous = attempt.current;
+    if (!previous) return false;
+    const data = await withDeadline(refreshToday(), 18000);
+    const status = checkRecording(data, previous.date, mode);
+    if (status === "received") {
+      await showRecorded(previous.date);
+    } else if (status === "retry") {
+      setNotice(null);
+      setRetry(true);
+      setErrorInfo({ code: "RETRY", message: "Presensi belum tercatat saat diperiksa. Kirim ulang dengan kunci yang sama." });
     } else {
-      setErrorInfo({
-        code: "NOT_YET_RECORDED",
-        message: "Kiriman sebelumnya belum masuk ke server. Anda aman mengirim ulang dengan tombol di bawah."
-      });
-      setStep("preview");
+      setNotice("unknown");
+      setErrorInfo({ code: "CHECK", message: "Status belum dapat dipastikan. Periksa kembali sebelum mengirim ulang." });
     }
+    return status === "retry";
   }
 
-  if (step === "permission") {
+  function submitAttendance() {
+    if (!photo || !loaded || notice || !permission.active || permission.state !== "camera") return;
+    void run("Memeriksa foto…", async () => {
+      if (retry) {
+        setBusy("Memeriksa status…");
+        if (!await verifyAttempt()) return;
+        setErrorInfo(null);
+      }
+      try {
+        if ((await readPhoto(photo.uri)).base64 !== photo.base64) throw new Error();
+      } catch {
+        setNotice("invalid");
+        return;
+      }
+      if (!attempt.current) {
+        setBusy("Mengambil lokasi…");
+        const gps = gpsSample ?? await measureGps();
+        setGpsSample(gps);
+        attempt.current = { key: Crypto.randomUUID(), gps, date: meToday?.todayWib ?? "" };
+      }
+      const { gps, key } = attempt.current;
+      const fields = { lat: gps.lat, lng: gps.lng, accuracy: gps.accuracy, sampled_at: gps.sampledAtIso, is_mock: gps.isMock };
+      const form = new FormData();
+      form.append("photo", { uri: photo.uri, name: "presensi_" + mode + ".jpg", type: "image/jpeg" } as unknown as Blob);
+      for (const [key, value] of Object.entries(fields)) form.append(key, String(value));
+      setBusy("Mengirim presensi…");
+      try {
+        const res = await withDeadline(mobileApiFetch<AttendanceSubmitResponse>("/api/v1/attendance/" + mode, {
+          method: "POST", idempotencyKey: key,
+          body: retry ? { photoBase64: photo.base64, ...fields } : form,
+          timeoutMs: 35000
+        }), 40000);
+        if (!confirmed(res, mode)) {
+          setNotice("unknown");
+          return;
+        }
+        setResult(res);
+        setStep("done");
+        void refreshToday();
+      } catch (err) {
+        if (!(err instanceof ApiHttpError) || err.status === 0 || err.status >= 500 || err.status === 408) {
+          setNotice(err instanceof ApiHttpError && err.code === "NETWORK_ERROR" ? "offline" : "unknown");
+        } else if (err.code === "ALREADY_RECORDED") {
+          void refreshToday();
+          await showRecorded(attempt.current.date);
+        } else if (err.code === "IDEMPOTENCY_CONFLICT") {
+          setNotice("unknown");
+        } else if (["INVALID_PHOTO", "PHOTO_REQUIRED"].includes(err.code) || err.status === 413) {
+          setNotice("invalid");
+        } else {
+          setErrorInfo({ code: err.code, message: err.message });
+          if (gpsErrors.has(err.code)) setStep("gps_failed");
+        }
+      }
+    });
+  }
+
+  if (step === "camera" || (step === "preview" && !notice && permission.state !== "camera")) {
+    if (permission.state === "checking") return <CapturePage><ActivityIndicator color={COLORS.white} /></CapturePage>;
+    if (permission.state !== "camera") {
+      const denied = permission.state !== "permission";
+      return (
+        <CapturePage>
+          <PermissionPanel denied={denied} primary={denied ? permission.settings : permission.request}
+            retry={permission.state === "denied" ? permission.request : undefined}
+            back={back} busy={permission.asking} message={permission.message} />
+        </CapturePage>
+      );
+    }
     return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.scroll}>
-          <TouchableOpacity onPress={() => navigation.goBack()}>
-            <Text style={styles.backText}>← Kembali</Text>
-          </TouchableOpacity>
-          <Text style={styles.title}>Kamera dan lokasi</Text>
-          <Text style={styles.subtitle}>
-            Saat presensi {mode === "in" ? "masuk" : "pulang"}, aplikasi hanya membaca titik GPS sekali dan mengambil foto langsung dari kamera depan.
-          </Text>
-          <View style={styles.infoList}>
-            <InfoBanner
-              tone="info"
-              title="Lokasi saat presensi"
-              body="Untuk memverifikasi jarak terhadap kantor atau lokasi tugas lapangan."
-            />
-            <InfoBanner
-              tone="info"
-              title="Kamera langsung (tanpa galeri)"
-              body="Foto JPEG disterilkan dari metadata EXIF oleh server sebelum disimpan secara privat."
-            />
-          </View>
-          <PrimaryButton title="Izinkan & lanjutkan" onPress={requestPermissionsAndProceed} />
-          <OutlineButton
-            title="Jangan sekarang"
-            onPress={() => navigation.goBack()}
-            style={{ marginTop: 10 }}
-          />
-        </ScrollView>
-      </SafeAreaView>
+      <CameraStage mode={mode} active={permission.active} back={back}
+        onPhoto={file => { setPhoto(file); setStep("preview"); }} />
     );
   }
 
-  if (step === "denied") {
+  if (step === "preview" && photo) {
+    const unresolved = notice === "unknown" || notice === "offline";
+    const received = notice === "received";
     return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.scroll}>
-          <TouchableOpacity onPress={() => navigation.goBack()}>
-            <Text style={styles.backText}>← Kembali</Text>
-          </TouchableOpacity>
-          <Text style={styles.title}>Akses belum diizinkan</Text>
-          <Text style={styles.subtitle}>
-            Aktifkan izin Kamera dan Lokasi di pengaturan perangkat Anda, atau ajukan koreksi manual bila perangkat terkendala.
-          </Text>
-          <InfoBanner
-            tone="warning"
-            title="Cara mengaktifkan izin"
-            body={"1. Buka Pengaturan \u2192 Aplikasi\n2. Pilih Magang TIMAH \u2192 Izin\n3. Aktifkan Kamera & Lokasi"}
-          />
-          <PrimaryButton
-            title="Buka pengaturan perangkat"
-            onPress={() => Linking.openSettings()}
-            style={{ marginTop: 18 }}
-          />
-          <OutlineButton
-            title="Periksa izin lagi"
-            onPress={requestPermissionsAndProceed}
-            style={{ marginTop: 10 }}
-          />
-        </ScrollView>
-      </SafeAreaView>
-    );
-  }
-
-  if (step === "camera") {
-    return (
-      <SafeAreaView style={[styles.safe, { backgroundColor: "#0D1736" }]}>
-        <View style={styles.camHeader}>
-          <TouchableOpacity onPress={() => navigation.goBack()}>
-            <Text style={{ color: COLORS.white, fontSize: 15, fontWeight: "600" }}>× Batal</Text>
-          </TouchableOpacity>
-          <Text style={{ color: COLORS.white, fontSize: 15, fontWeight: "700" }}>
-            Foto {mode === "in" ? "masuk" : "pulang"}
-          </Text>
-          <View style={{ width: 50 }} />
+      <PhotoPreview photo={photo} location={meToday?.location?.name} busy={!!busy} back={back}
+        caption={gpsSample ? "GPS sudah diambil" : "GPS diambil saat dikirim"}
+        onLoad={() => setLoaded(true)}
+        onError={() => { setLoaded(false); if (!attempt.current) setNotice("invalid"); }}>
+        {notice && <CaptureNotice kind={notice} mode={mode} time={recordedTime} />}
+        {errorInfo && <Text style={s.detail}>{errorInfo.message}</Text>}
+        <View style={{ marginTop: 18 }}>
+          {received ? <Action light title="Kembali ke beranda" press={busy ? undefined : back} /> :
+            unresolved ? <Action light title={busy || "Cek status pengiriman"} busy={!!busy}
+              press={() => run("Memeriksa status…", async () => { await verifyAttempt(); })} /> :
+            notice !== "invalid" && <Action light title={busy || (retry ? "Kirim ulang" : "Pakai foto & kirim")}
+              busy={!!busy} press={loaded && permission.active ? submitAttendance : undefined} />}
+          {!unresolved && !received && <Action secondary light title="Ambil ulang" press={busy ? undefined : retake} />}
         </View>
-
-        <View style={styles.camContainer}>
-          <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="front" />
-          <View style={styles.ovalGuide} />
-        </View>
-
-        <View style={styles.camFooter}>
-          <Text style={styles.camHintTitle}>Posisikan wajah di dalam oval</Text>
-          <Text style={styles.camHintSub}>Wajah harus jelas. Ukuran foto maksimal 2 MB.</Text>
-          {errorInfo && (
-            <Text style={{ color: "#FCA5A5", fontSize: 12.5, marginTop: 6 }}>{errorInfo.message}</Text>
-          )}
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={capturePhotoAndLocation}
-            style={styles.shutterOuter}
-          >
-            <View style={styles.shutterInner} />
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  if (step === "preview" && photoUri) {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.scroll}>
-          <Text style={styles.title}>Wajah sudah terlihat jelas?</Text>
-          <Text style={styles.subtitle}>
-            Periksa kembali foto Anda sebelum dikirim ke server PT TIMAH.
-          </Text>
-
-          <Image source={{ uri: photoUri }} style={styles.previewImage} resizeMode="cover" />
-
-          {gpsSample && (
-            <View style={{ marginBottom: 14 }}>
-              <InfoBanner
-                tone={gpsSample.isMock ? "warning" : "info"}
-                title={gpsSample.isMock ? "Terdeteksi sinyal simulasi GPS" : "Titik GPS terbaca"}
-                body={`Koordinat ${gpsSample.lat.toFixed(5)}, ${gpsSample.lng.toFixed(5)} (±${Math.round(
-                  gpsSample.accuracy
-                )} m)`}
-              />
-            </View>
-          )}
-
-          {errorInfo && (
-            <View style={{ marginBottom: 14 }}>
-              <InfoBanner tone="danger" body={errorInfo.message} />
-            </View>
-          )}
-
-          <PrimaryButton
-            title="Pakai foto & kirim"
-            onPress={submitAttendance}
-            loading={submitting}
-          />
-          <OutlineButton
-            title="Ambil ulang"
-            onPress={() => {
-              setPhotoUri(null);
-              setStep("camera");
-            }}
-            style={{ marginTop: 10 }}
-          />
-        </ScrollView>
-      </SafeAreaView>
+      </PhotoPreview>
     );
   }
 
@@ -392,7 +231,7 @@ export function AttendanceCaptureScreen() {
               isDanger
             />
           </View>
-          <PrimaryButton title="Ukur ulang lokasi" onPress={reMeasureGps} />
+          <PrimaryButton title="Ukur ulang lokasi" onPress={reMeasureGps} loading={!!busy} />
           <OutlineButton
             title="Ajukan koreksi ke mentor"
             onPress={() =>
@@ -409,44 +248,6 @@ export function AttendanceCaptureScreen() {
             onPress={() => navigation.goBack()}
             style={{ marginTop: 10 }}
           />
-        </ScrollView>
-      </SafeAreaView>
-    );
-  }
-
-  if (step === "network_unknown") {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <ScrollView contentContainerStyle={styles.scroll}>
-          <Text style={styles.title}>Status belum diketahui</Text>
-          <Text style={styles.subtitle}>
-            Koneksi terputus saat pengiriman. Periksa apakah data sudah tercatat di server sebelum mengirim ulang agar tidak terjadi duplikasi.
-          </Text>
-          {errorInfo && (
-            <View style={{ marginBottom: 16 }}>
-              <InfoBanner tone="warning" body={errorInfo.message} />
-            </View>
-          )}
-          <PrimaryButton
-            title="Periksa status kiriman"
-            onPress={checkServerStatusAfterTimeout}
-            loading={submitting}
-          />
-          <OutlineButton
-            title="Coba kirim ulang (kunci sama)"
-            onPress={submitAttendance}
-            style={{ marginTop: 10 }}
-          />
-          <OutlineButton
-            title={checkingHealth ? "Mengecek koneksi..." : "Tes koneksi server (/health)"}
-            onPress={runQuickHealthTest}
-            style={{ marginTop: 10 }}
-          />
-          {healthNote && (
-            <View style={{ marginTop: 12 }}>
-              <InfoBanner tone="info" body={healthNote} />
-            </View>
-          )}
         </ScrollView>
       </SafeAreaView>
     );
@@ -503,12 +304,6 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingBottom: 36
   },
-  backText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: COLORS.navy,
-    marginBottom: 14
-  },
   title: {
     fontSize: 22,
     fontWeight: "700",
@@ -520,70 +315,6 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     lineHeight: 20,
     marginBottom: 20
-  },
-  infoList: {
-    gap: 12,
-    marginBottom: 24
-  },
-  camHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 14
-  },
-  camContainer: {
-    flex: 1,
-    marginHorizontal: 20,
-    borderRadius: 20,
-    overflow: "hidden",
-    backgroundColor: "#000000",
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  ovalGuide: {
-    width: 220,
-    height: 290,
-    borderRadius: 145,
-    borderWidth: 2.5,
-    borderColor: "rgba(255,255,255,0.85)"
-  },
-  camFooter: {
-    padding: 20,
-    alignItems: "center"
-  },
-  camHintTitle: {
-    color: COLORS.white,
-    fontSize: 15.5,
-    fontWeight: "700"
-  },
-  camHintSub: {
-    color: "rgba(255,255,255,0.72)",
-    fontSize: 12.5,
-    marginTop: 4
-  },
-  shutterOuter: {
-    marginTop: 18,
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    borderWidth: 4,
-    borderColor: COLORS.white,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  shutterInner: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: COLORS.white
-  },
-  previewImage: {
-    width: "100%",
-    height: 360,
-    borderRadius: 16,
-    marginBottom: 16,
-    backgroundColor: COLORS.surface
   },
   summaryCard: {
     borderRadius: 14,

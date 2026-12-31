@@ -13,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import * as Crypto from "expo-crypto";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import type { RouteProp } from "@react-navigation/native";
+import { notifyJournalSaved, type JournalReceipt } from "@/features/mobile-core/home/journalState";
 import { useAuth } from "@/context/AuthContext";
 import { mobileApiFetch } from "@/lib/api";
 import type { RootStackParamList } from "@/navigation/types";
@@ -47,7 +48,7 @@ export function JournalFormScreen() {
     }
     setSaving(true);
     try {
-      await mobileApiFetch("/api/v1/logs", {
+      const receipt = await mobileApiFetch<JournalReceipt>("/api/v1/logs", {
         method: "POST",
         idempotencyKey,
         body: {
@@ -59,6 +60,7 @@ export function JournalFormScreen() {
           nextPlan: nextPlan.trim() || null
         }
       });
+      notifyJournalSaved(receipt);
       await refreshToday();
       setSavedDone(true);
     } catch (err) {

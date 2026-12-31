@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   RefreshControl,
   ScrollView,
@@ -13,18 +13,43 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useAuth } from "@/context/AuthContext";
 import { mobileApiFetch } from "@/lib/api";
 import type { RootStackParamList } from "@/navigation/types";
-import type { AttendanceListResponse } from "@/types/api";
+import type { AttendanceDayItem, AttendanceListResponse } from "@/types/api";
 import { COLORS } from "@/theme/tokens";
 import { formatWibDateLong, getDailyStatusBadge, resolveEffectiveTimeLabel } from "@/utils/format";
+import { closure, entryUnderReview, finishedToday, needsJournal, readyForCheckout, onJournalSaved, type JournalReceipt } from "@/features/mobile-core/home/journalState";
+import { AttendanceHome } from "@/features/mobile-core/home/BeforeCheckIn";
 import { CoastalBangkaArt } from "@/components/CoastalArt";
 import { AvatarCircle, InfoBanner, PrimaryButton, StatusPill } from "@/components/UiPrimitives";
 
 export function HomeScreen() {
+  if (__DEV__) {
+    const { HomeStatePreview } = require("@/features/mobile-core/home/HomeStatePreview") as
+      typeof import("@/features/mobile-core/home/HomeStatePreview");
+    return <HomeStatePreview><LiveHome /></HomeStatePreview>;
+  }
+  return <LiveHome />;
+}
+
+function LiveHome() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { meToday, refreshToday, sessionError } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [todayInTime, setTodayInTime] = useState("—");
   const [todayOutTime, setTodayOutTime] = useState("—");
+
+  const [journalDay, setJournalDay] = useState<AttendanceDayItem | null>(null);
+  const [receipt, setReceipt] = useState<JournalReceipt | null>(null);
+  useEffect(() => onJournalSaved(setReceipt), []);
+  useFocusEffect(useCallback(() => {
+    if (!receipt) return;
+    const timer = setTimeout(() => setReceipt(null), 6000);
+    return () => {
+      clearTimeout(timer);
+      setReceipt(null);
+    };
+  }, [receipt]));
+
+  const [reviewDayId, setReviewDayId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setRefreshing(true);
@@ -34,7 +59,11 @@ export function HomeScreen() {
         const att = await mobileApiFetch<AttendanceListResponse>(
           `/api/v1/attendance?dateFrom=${latest.todayWib}&dateTo=${latest.todayWib}`
         );
-        const day = att.items[0];
+        const day = needsJournal(latest) || readyForCheckout(latest) || finishedToday(latest) || closure(latest)
+          ? att.items.find(item => item.id === latest.today.id && item.work_date_wib === latest.todayWib)
+          : att.items[0];
+        setJournalDay(day ?? null);
+        setReviewDayId(day && entryUnderReview(day) ? day.id : null);
         if (day) {
           setTodayInTime(resolveEffectiveTimeLabel(day.attendance_events, day.effective_in_event_id, "in"));
           setTodayOutTime(resolveEffectiveTimeLabel(day.attendance_events, day.effective_out_event_id, "out"));
@@ -56,7 +85,7 @@ export function HomeScreen() {
 
   if (!meToday) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView style={styles.safe} edges={["top"]}>
         <View style={styles.emptyWrap}>
           <InfoBanner
             tone="warning"
@@ -72,6 +101,23 @@ export function HomeScreen() {
   const badge = getDailyStatusBadge(meToday.today.dailyStatus);
   const accessMode = meToday.internship.accessMode;
   const primary = meToday.primaryAction;
+
+  const beforeCheckIn = accessMode === "active" && primary === "check_in" && !meToday.today.hasCheckedIn;
+  const checkout = readyForCheckout(meToday);
+  const finished = finishedToday(meToday);
+  if (beforeCheckIn || needsJournal(meToday) || checkout || finished || closure(meToday)) {
+    const detail = journalDay?.id === meToday.today.id && journalDay?.work_date_wib === meToday.todayWib
+      ? journalDay : null;
+    return (
+      <AttendanceHome data={meToday} inTime={detail && meToday.today.hasCheckedIn ? todayInTime : "—"}
+        outTime={detail && meToday.today.hasCheckedOut ? todayOutTime : "—"}
+        journalDay={finished || detail?.daily_logs ? detail : null}
+        showSuccess={checkout && !!receipt && receipt.attendanceDayId === meToday.today.id
+          && receipt.workDateWib === meToday.todayWib}
+        pendingEntry={reviewDayId !== null && reviewDayId === meToday.today.id}
+        refreshing={refreshing} refresh={loadAll} />
+    );
+  }
 
   function renderMainActionButton() {
     if (!meToday) return null;

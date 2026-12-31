@@ -1,11 +1,12 @@
 import React from "react";
-import { ActivityIndicator, View } from "react-native";
+import { ActivityIndicator, Text, View } from "react-native";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
-import Svg, { Path, Rect, Circle } from "react-native-svg";
+import { HomeIcon } from "@/features/mobile-core/home/HomeIcon";
+import { useFonts } from "expo-font";
 
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import type { MainTabParamList, RootStackParamList } from "@/navigation/types";
@@ -24,57 +25,40 @@ import { LeaveFormScreen } from "@/screens/LeaveFormScreen";
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-function TabIcon({ name, color }: { name: keyof MainTabParamList; color: string }) {
-  if (name === "Beranda") {
-    return (
-      <Svg width={20} height={20} viewBox="0 0 20 20" fill="none" stroke={color} strokeWidth={1.8}>
-        <Path d="M3 9.2L10 3.5l7 5.7V17a1 1 0 0 1-1 1h-4v-5H8v5H4a1 1 0 0 1-1-1V9.2z" />
-      </Svg>
-    );
-  }
-  if (name === "Riwayat") {
-    return (
-      <Svg width={20} height={20} viewBox="0 0 20 20" fill="none" stroke={color} strokeWidth={1.8}>
-        <Rect x="3" y="4" width="14" height="13" rx="2" />
-        <Path d="M6.5 2.5v3M13.5 2.5v3M3 8.5h14" />
-      </Svg>
-    );
-  }
-  if (name === "Koreksi") {
-    return (
-      <Svg width={20} height={20} viewBox="0 0 20 20" fill="none" stroke={color} strokeWidth={1.8}>
-        <Path d="M5 3h7l3.5 3.5V17H5V3z" />
-        <Path d="M7.5 10.5h5M7.5 13.5h3.5" />
-      </Svg>
-    );
-  }
-  return (
-    <Svg width={20} height={20} viewBox="0 0 20 20" fill="none" stroke={color} strokeWidth={1.8}>
-      <Circle cx="10" cy="7" r="3.2" />
-      <Path d="M4 17c0-2.8 2.7-4.5 6-4.5s6 1.7 6 4.5" strokeLinecap="round" />
-    </Svg>
-  );
-}
-
 function MainTabs() {
+  const insets = useSafeAreaInsets();
+  const [loaded, fontError] = useFonts({
+    InterRegular: require("./assets/mobile-core/home/Inter_400Regular.ttf"),
+    InterSemiBold: require("./assets/mobile-core/home/Inter_600SemiBold.ttf"),
+    InterBold: require("./assets/mobile-core/home/Inter_700Bold.ttf")
+  });
+
+  if (!loaded && !fontError) {
+    return <ActivityIndicator style={{ flex: 1 }} color={COLORS.navy} />;
+  }
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
+        sceneStyle: { paddingLeft: insets.left, paddingRight: insets.right },
         tabBarActiveTintColor: COLORS.navy,
-        tabBarInactiveTintColor: COLORS.textSecondary,
+        tabBarInactiveTintColor: "#8299B0",
         tabBarStyle: {
           borderTopColor: COLORS.border,
           backgroundColor: COLORS.white,
-          height: 62,
-          paddingBottom: 8,
+          // Custom tab styles override React Navigation's automatic bottom inset.
+          height: 62 + insets.bottom,
+          paddingBottom: 8 + insets.bottom,
           paddingTop: 6
         },
-        tabBarLabelStyle: {
-          fontSize: 11.5,
-          fontWeight: "600"
-        },
-        tabBarIcon: ({ color }) => <TabIcon name={route.name} color={color} />
+        tabBarLabel: ({ focused, color, children }) => (
+          <Text style={{ color, fontSize: 12, marginTop: 2,
+            fontFamily: loaded ? (focused ? "InterSemiBold" : "InterRegular") : undefined }}>
+            {children}
+          </Text>
+        ),
+        tabBarIcon: ({ color, focused }) => <HomeIcon name={route.name} color={color} active={focused} size={22} />
       })}
     >
       <Tab.Screen name="Beranda" component={HomeScreen} />
