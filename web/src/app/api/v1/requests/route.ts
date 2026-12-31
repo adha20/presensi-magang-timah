@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
   const { data, error } = await db
     .from("review_requests")
     .select(
-      "*, attendance_day:attendance_days(work_date_wib, daily_status), reviewer:profiles!review_requests_reviewer_id_fkey(full_name)"
+      "*, attendance_day:attendance_days(work_date_wib, daily_status), reviewer:profiles!reviewer_id(full_name)"
     )
     .eq("internship_id", ctx.id)
     .order("created_at", { ascending: false });
