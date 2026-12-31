@@ -9,7 +9,6 @@ import {
   Clock,
   Download,
   FileText,
-  Plus,
   UserCheck,
   Users,
 } from "lucide-react";
@@ -33,7 +32,6 @@ import {
   AttendanceTrendChart,
   TodayStatusDonut,
 } from "@/components/admin/overview-charts";
-import { AddInternModal } from "@/components/admin/add-intern-modal";
 import { Button } from "@/components/ui/button";
 
 export default function AdminOverviewPage() {
@@ -41,7 +39,6 @@ export default function AdminOverviewPage() {
   const today = APP_CONFIG.SIMULATION_TODAY_WIB;
   const [liveDateIso, setLiveDateIso] = useState<string>(today);
   const [exportOpen, setExportOpen] = useState(false);
-  const [addOpen, setAddOpen] = useState(false);
   const [trendRange, setTrendRange] = useState<"10" | "5">("10");
 
   useEffect(() => {
@@ -113,10 +110,6 @@ export default function AdminOverviewPage() {
           <Button variant="outline" onClick={() => setExportOpen(true)}>
             <Download className="h-4 w-4" />
             Unduh rekap
-          </Button>
-          <Button onClick={() => setAddOpen(true)}>
-            <Plus className="h-4 w-4" />
-            Tambah peserta
           </Button>
         </div>
       </div>
@@ -275,8 +268,8 @@ export default function AdminOverviewPage() {
         scopeLabel="Semua unit yang diizinkan"
         rows={allTodayRows}
         filenamePrefix="rekap-presensi-admin"
+        allowPdf={false}
       />
-      <AddInternModal open={addOpen} onOpenChange={setAddOpen} />
     </div>
   );
 }

@@ -401,4 +401,102 @@ describe("P1 & P2 API Route Contracts", () => {
     const delJson = await delRes.json();
     expect(delJson.error.code).toBe("LOCATION_IN_USE");
   });
+
+  it("GET /api/v1/leaves, /requests, dan /admin/audit-logs kompatibel dengan relasi FK migrasi 006", async () => {
+    const { GET: getLeaves } = await import("@/app/api/v1/leaves/route");
+    const { GET: getRequests } = await import("@/app/api/v1/requests/route");
+    const { GET: getAuditLogs } = await import("@/app/api/v1/admin/audit-logs/route");
+
+    const capturedSelects: Array<{ table: string; select: string }> = [];
+
+    mocks.requireActor.mockResolvedValue({
+      actor: { id: "intern-1", role: "intern", unitId: "u-1", isActive: true }
+    });
+    mocks.getInternPlacementContext.mockResolvedValue({
+      ctx: {
+        id: "ip-1",
+        internId: "intern-1",
+        mentorId: "mentor-1",
+        unitId: "u-1",
+        baseLocationId: "loc-1",
+        startDate: "2026-12-01",
+        endDate: "2026-12-31",
+        accessMode: "active",
+        graceUntilWib: "2027-01-01 23:59 WIB",
+        schedules: [],
+        holidayDates: new Set()
+      }
+    });
+    mocks.getSupabaseAdmin.mockReturnValue({
+      from: (table: string) => ({
+        select: (sel: string) => {
+          capturedSelects.push({ table, select: sel });
+          if (table === "profiles") {
+            return {
+              in: async () => ({
+                data: [{ id: "admin-1", full_name: "Admin TIMAH", role: "admin" }],
+                error: null
+              })
+            };
+          }
+          return {
+            eq: () => ({
+              order: async () => ({ data: [], error: null })
+            }),
+            order: () => ({
+              limit: async () => ({
+                data: [
+                  {
+                    id: "aud-1",
+                    actor_id: "admin-1",
+                    action: "admin_location_updated",
+                    target_type: "location",
+                    target_id: "loc-1",
+                    metadata_safe: {},
+                    created_at: "2026-12-31T00:00:00Z"
+                  },
+                  {
+                    id: "aud-2",
+                    actor_id: "deleted-user-id",
+                    action: "intern_check_in",
+                    target_type: "attendance_day",
+                    target_id: "day-1",
+                    metadata_safe: {},
+                    created_at: "2026-12-31T00:00:00Z"
+                  }
+                ],
+                error: null
+              })
+            })
+          };
+        }
+      })
+    });
+
+    const leavesRes = await getLeaves(new NextRequest("http://localhost:3000/api/v1/leaves"));
+    expect(leavesRes.status).toBe(200);
+    const reqsRes = await getRequests(new NextRequest("http://localhost:3000/api/v1/requests"));
+    expect(reqsRes.status).toBe(200);
+
+    mocks.requireActor.mockResolvedValueOnce({
+      actor: { id: "admin-1", role: "admin", unitId: "u-1", isActive: true }
+    });
+    const auditRes = await getAuditLogs(
+      new NextRequest("http://localhost:3000/api/v1/admin/audit-logs?limit=10")
+    );
+    expect(auditRes.status).toBe(200);
+    const auditJson = await auditRes.json();
+    expect(auditJson.items[0].actor).toEqual({ full_name: "Admin TIMAH", role: "admin" });
+    expect(auditJson.items[1].actor).toBeNull();
+
+    const leaveSel = capturedSelects.find((c) => c.table === "leave_requests")?.select ?? "";
+    const reqSel = capturedSelects.find((c) => c.table === "review_requests")?.select ?? "";
+    const auditSel = capturedSelects.find((c) => c.table === "audit_logs")?.select ?? "";
+
+    expect(leaveSel).toContain("!reviewer_id");
+    expect(leaveSel).not.toContain("leave_requests_reviewer_id_fkey");
+    expect(reqSel).toContain("!reviewer_id");
+    expect(reqSel).not.toContain("review_requests_reviewer_id_fkey");
+    expect(auditSel).toBe("*");
+  });
 });

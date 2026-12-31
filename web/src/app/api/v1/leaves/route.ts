@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
   const db = getSupabaseAdmin();
   const { data, error } = await db
     .from("leave_requests")
-    .select("*, reviewer:profiles!leave_requests_reviewer_id_fkey(full_name)")
+    .select("*, reviewer:profiles!reviewer_id(full_name)")
     .eq("internship_id", ctx.id)
     .order("created_at", { ascending: false });
 

@@ -115,7 +115,7 @@ export function RadiusMapIllustration({
 
   return (
     <div
-      className={`relative w-full overflow-hidden rounded-[12px] border border-border-default bg-[#eff3f7] ${heightClass}`}
+      className={`relative isolate w-full overflow-hidden rounded-[12px] border border-border-default bg-[#eff3f7] ${heightClass}`}
     >
       {/* Fallback SVG statis jika koordinat belum tersedia */}
       {!mapReady && (

@@ -1,7 +1,16 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ChevronRight, Clock, Info, Loader2, Pencil, Plus, Timer, Trash2 } from "lucide-react";
+import {
+  CheckCircle2,
+  Clock,
+  Info,
+  Loader2,
+  Pencil,
+  Plus,
+  Timer,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { DAY_LABELS } from "@/lib/constants";
@@ -62,6 +71,10 @@ export default function AdminSchedulesPage() {
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [savingHoliday, setSavingHoliday] = useState(false);
   const [deletingHolidayId, setDeletingHolidayId] = useState<string | null>(null);
+  const [savedInfo, setSavedInfo] = useState<{
+    title: string;
+    description: string;
+  } | null>(null);
 
   const holidayDateSet = useMemo(
     () => new Set(db.holidays.map((h) => h.date)),
@@ -105,8 +118,11 @@ export default function AdminSchedulesPage() {
         setSchedError(res.message);
         return;
       }
-      toast.success("Jadwal reguler berhasil diperbarui.");
       setEditOpen(false);
+      setSavedInfo({
+        title: "Jadwal diperbarui",
+        description: "Jadwal reguler berhasil diperbarui dan diterapkan ke seluruh unit.",
+      });
     } finally {
       setSavingSchedule(false);
     }
@@ -115,16 +131,21 @@ export default function AdminSchedulesPage() {
   const handleAddHoliday = async (e: React.FormEvent) => {
     e.preventDefault();
     setHolError(null);
+    const trimmedName = holName.trim();
+    const targetDate = holDate;
     setSavingHoliday(true);
     try {
-      const res = await addHoliday({ name: holName, date: holDate });
+      const res = await addHoliday({ name: trimmedName, date: targetDate });
       if (!res.ok) {
         setHolError(res.message);
         return;
       }
-      toast.success("Hari libur berhasil ditambahkan.");
       setHolName("");
       setHolidayOpen(false);
+      setSavedInfo({
+        title: "Hari libur ditambahkan",
+        description: `Hari libur ${trimmedName} (${formatTanggalPendek(targetDate)}) berhasil ditambahkan.`,
+      });
     } finally {
       setSavingHoliday(false);
     }
@@ -336,7 +357,10 @@ export default function AdminSchedulesPage() {
                           toast.error(res.message);
                           return;
                         }
-                        toast.success("Hari libur dihapus.");
+                        setSavedInfo({
+                          title: "Hari libur dihapus",
+                          description: `Hari libur ${h.name} (${formatTanggalPendek(h.date)}) berhasil dihapus.`,
+                        });
                       } finally {
                         setDeletingHolidayId(null);
                       }
@@ -346,10 +370,8 @@ export default function AdminSchedulesPage() {
                   >
                     {deletingHolidayId === h.id ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : db.holidays.length > 1 ? (
-                      <Trash2 className="h-4 w-4" />
                     ) : (
-                      <ChevronRight className="h-4 w-4" />
+                      <Trash2 className="h-4 w-4" />
                     )}
                   </button>
                 </li>
@@ -500,6 +522,34 @@ export default function AdminSchedulesPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal Pop-up Konfirmasi Berhasil (Tengah) */}
+      <Dialog
+        open={Boolean(savedInfo)}
+        onOpenChange={(v) => !v && setSavedInfo(null)}
+      >
+        <DialogContent className="max-w-[440px]">
+          {savedInfo && (
+            <div className="px-8 py-9 text-center">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-status-success-bg text-status-success">
+                <CheckCircle2 className="h-7 w-7" />
+              </div>
+              <DialogTitle className="mt-4 text-[19px] font-bold text-brand-navy">
+                {savedInfo.title}
+              </DialogTitle>
+              <p className="mt-1.5 text-[14px] leading-[21px] text-text-secondary">
+                {savedInfo.description}
+              </p>
+              <Button
+                className="mt-6 min-w-[150px]"
+                onClick={() => setSavedInfo(null)}
+              >
+                Kembali
+              </Button>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

@@ -7,8 +7,10 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  ExternalLink,
   Eye,
   FileText,
+  Loader2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -29,9 +31,13 @@ import {
 export default function MentorLeaveDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { db, decideLeaveRequest, recordEvidenceAccess } = useAppStore();
+  const { db, decideLeaveRequest, getSignedEvidenceUrl } = useAppStore();
 
   const [docOpen, setDocOpen] = useState(false);
+  const [docLoading, setDocLoading] = useState(false);
+  const [docUrl, setDocUrl] = useState<string | null>(null);
+  const [docMime, setDocMime] = useState<string | null>(null);
+  const [docError, setDocError] = useState<string | null>(null);
   const [decisionType, setDecisionType] = useState<
     "approved" | "rejected" | null
   >(null);
@@ -60,11 +66,27 @@ export default function MentorLeaveDetailPage() {
     (d) => d.internId === leave.internId && d.date === leave.startDate
   );
 
-  const handleOpenDoc = () => {
-    recordEvidenceAccess(
-      `Lampiran ${leave.attachmentName} · ${intern?.internCode ?? "-"}`
-    );
+  const handleOpenDoc = async () => {
     setDocOpen(true);
+    setDocUrl(null);
+    setDocMime(null);
+    setDocError(null);
+    if (!leave.attachmentEvidenceId) {
+      setDocError("Lampiran bukti tidak tersedia pada pengajuan ini.");
+      return;
+    }
+    setDocLoading(true);
+    try {
+      const res = await getSignedEvidenceUrl(leave.attachmentEvidenceId);
+      if (!res.ok || !res.data?.signedUrl) {
+        setDocError(!res.ok ? res.message : "Gagal memuat lampiran dari server.");
+        return;
+      }
+      setDocUrl(res.data.signedUrl);
+      setDocMime(res.data.mimeType ?? leave.attachmentMimeType ?? null);
+    } finally {
+      setDocLoading(false);
+    }
   };
 
   const handleDecision = async (decision: "approved" | "rejected", reason: string) => {
@@ -254,48 +276,75 @@ export default function MentorLeaveDetailPage() {
         </div>
       </div>
 
-      {/* Modal Bukti Izin Sakit */}
-      <Dialog open={docOpen} onOpenChange={setDocOpen}>
-        <DialogContent className="max-w-[500px]">
+      {/* Modal Bukti Izin / Sakit (Signed URL Privat Supabase) */}
+      <Dialog
+        open={docOpen}
+        onOpenChange={(open) => {
+          setDocOpen(open);
+          if (!open) {
+            setDocUrl(null);
+            setDocMime(null);
+            setDocError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-[680px]">
           <DialogHeader>
-            <DialogTitle>Bukti izin sakit</DialogTitle>
+            <DialogTitle>Bukti {leave.leaveType === "sakit" ? "izin sakit" : "izin"}</DialogTitle>
           </DialogHeader>
           <div className="px-6 py-5 space-y-4">
-            <div className="rounded-[12px] border border-border-default bg-surface-subtle p-6 space-y-4">
-              <span className="inline-block rounded-[6px] bg-highlight px-2.5 py-1 text-[11px] font-bold uppercase tracking-[0.5px] text-action-blue">
-                LAMPIRAN SIMULASI
-              </span>
-              <h3 className="text-[18px] font-bold text-brand-navy">
-                Surat keterangan sakit
-              </h3>
-              <div className="grid grid-cols-2 gap-3 text-[13px]">
-                <div>
-                  <p className="text-text-muted">Peserta</p>
-                  <p className="font-semibold text-brand-navy">
-                    {intern?.fullName}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-text-muted">Tanggal</p>
-                  <p className="font-semibold text-brand-navy">
-                    {formatTanggalPanjang(leave.startDate)}
-                  </p>
-                </div>
+            {docLoading ? (
+              <div className="flex h-[320px] w-full flex-col items-center justify-center gap-2.5 rounded-[12px] border border-border-default bg-surface-subtle text-[13px] text-text-secondary">
+                <Loader2 className="h-6 w-6 animate-spin text-action-blue" />
+                <span>Memuat lampiran privat...</span>
               </div>
-              <div className="space-y-2 pt-2">
-                <div className="h-2.5 w-full rounded bg-border-default" />
-                <div className="h-2.5 w-5/6 rounded bg-border-default" />
-                <div className="h-2.5 w-3/4 rounded bg-border-default" />
+            ) : docUrl ? (
+              docMime?.includes("pdf") ? (
+                <div className="overflow-hidden rounded-[12px] border border-border-default bg-surface-subtle">
+                  <iframe
+                    src={docUrl}
+                    title={`Lampiran ${leave.leaveTypeLabel} ${intern?.fullName ?? ""}`}
+                    className="h-[460px] w-full bg-white"
+                  />
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-[12px] border border-border-default bg-surface-subtle">
+                  <img
+                    src={docUrl}
+                    alt={`Lampiran ${leave.leaveTypeLabel} ${intern?.fullName ?? ""}`}
+                    className="max-h-[460px] w-full object-contain bg-[#0f172a]"
+                    onError={() => {
+                      setDocUrl(null);
+                      setDocError(
+                        "Lampiran tidak dapat dimuat atau tautan sementara telah kedaluwarsa."
+                      );
+                    }}
+                  />
+                </div>
+              )
+            ) : (
+              <div className="flex h-[240px] w-full flex-col items-center justify-center gap-2 rounded-[12px] border border-border-default bg-surface-subtle px-5 text-center text-[13px] text-text-secondary">
+                <FileText className="h-7 w-7 text-text-subtle" />
+                <p className="font-medium text-[#c93b2f]">
+                  {docError ?? "Lampiran tidak tersedia."}
+                </p>
               </div>
-              <p className="text-[11px] text-text-muted pt-2">
-                Contoh tampilan dokumen. Tidak memuat data medis asli.
-              </p>
-            </div>
+            )}
             <p className="text-center text-[12px] text-text-muted">
-              Akses lampiran tercatat dalam log audit.
+              Lampiran privat (tautan sementara). Akses dicatat dalam log audit.
             </p>
           </div>
-          <DialogFooter>
+          <DialogFooter className="justify-between">
+            {docUrl ? (
+              <Button variant="outline" asChild>
+                <a href={docUrl} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink className="h-4 w-4" />
+                  Buka di tab baru
+                </a>
+              </Button>
+            ) : (
+              <div />
+            )}
             <Button onClick={() => setDocOpen(false)}>Tutup lampiran</Button>
           </DialogFooter>
         </DialogContent>

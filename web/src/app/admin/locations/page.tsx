@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import {
   Building2,
   CheckCircle2,
+  Crosshair,
   Eye,
   Loader2,
   MapPin,
@@ -14,6 +15,7 @@ import {
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { ActiveFlagBadge } from "@/components/shared/status-badge";
 import { RadiusMapIllustration } from "@/components/shared/radius-map-illustration";
+import { LocationPickerMap } from "@/components/admin/location-picker-map";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -51,6 +53,9 @@ export default function AdminLocationsPage() {
   const [radius, setRadius] = useState("150");
   const [status, setStatus] = useState<"aktif" | "nonaktif">("aktif");
   const [formError, setFormError] = useState<string | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+  const [panTrigger, setPanTrigger] = useState(0);
 
   const [savedInfo, setSavedInfo] = useState<{
     title: string;
@@ -70,6 +75,8 @@ export default function AdminLocationsPage() {
     setRadius("150");
     setStatus("aktif");
     setFormError(null);
+    setGpsNotice(null);
+    setPanTrigger(0);
     setModalOpen(true);
   };
 
@@ -82,7 +89,42 @@ export default function AdminLocationsPage() {
     setRadius(String(loc.radiusMeters));
     setStatus(loc.isActive ? "aktif" : "nonaktif");
     setFormError(null);
+    setGpsNotice(null);
+    setPanTrigger(0);
     setModalOpen(true);
+  };
+
+  const handleUseCurrentGps = () => {
+    setFormError(null);
+    setGpsNotice(null);
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setFormError("Browser ini tidak mendukung fitur lokasi GPS.");
+      return;
+    }
+    setLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLat(pos.coords.latitude.toFixed(6));
+        setLng(pos.coords.longitude.toFixed(6));
+        setPanTrigger((v) => v + 1);
+        const acc = Math.round(pos.coords.accuracy);
+        setGpsNotice(`Titik GPS diambil (akurasi sekitar ± ${acc} meter).`);
+        setLocatingGps(false);
+      },
+      (err) => {
+        let msg = "Gagal mengambil lokasi GPS perangkat.";
+        if (err.code === err.PERMISSION_DENIED) {
+          msg = "Izin lokasi ditolak. Aktifkan izin lokasi pada browser lalu coba lagi.";
+        } else if (err.code === err.POSITION_UNAVAILABLE) {
+          msg = "Sinyal lokasi tidak tersedia. Pastikan GPS/lokasi perangkat aktif.";
+        } else if (err.code === err.TIMEOUT) {
+          msg = "Waktu pengambilan GPS habis. Coba lagi atau pilih titik langsung di peta.";
+        }
+        setFormError(msg);
+        setLocatingGps(false);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -282,14 +324,14 @@ export default function AdminLocationsPage() {
 
       {/* Modal Tambah / Edit Lokasi */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="max-w-[520px]">
+        <DialogContent className="max-w-[580px]">
           <form onSubmit={handleSave}>
             <DialogHeader>
               <DialogTitle>
                 {editingId ? "Edit lokasi" : "Tambah lokasi"}
               </DialogTitle>
             </DialogHeader>
-            <div className="px-6 py-5 space-y-4">
+            <div className="px-6 py-5 space-y-4 max-h-[72vh] overflow-y-auto">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label htmlFor="loc-name">Nama lokasi</Label>
@@ -310,6 +352,42 @@ export default function AdminLocationsPage() {
                     placeholder="Pangkalpinang"
                     required
                   />
+                </div>
+                <div className="space-y-2 sm:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label>Pilih titik lokasi di peta</Label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={locatingGps}
+                      onClick={handleUseCurrentGps}
+                    >
+                      {locatingGps ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Crosshair className="h-3.5 w-3.5" />
+                      )}
+                      {locatingGps ? "Mengambil GPS..." : "Gunakan GPS saya"}
+                    </Button>
+                  </div>
+                  {modalOpen && (
+                    <LocationPickerMap
+                      lat={Number(lat)}
+                      lng={Number(lng)}
+                      radiusMeters={Number(radius)}
+                      panTrigger={panTrigger}
+                      onChange={(nextLat, nextLng) => {
+                        setLat(nextLat.toFixed(6));
+                        setLng(nextLng.toFixed(6));
+                        setGpsNotice(null);
+                      }}
+                    />
+                  )}
+                  <p className="text-[12px] text-text-muted">
+                    {gpsNotice ??
+                      "Klik di peta atau geser pin biru untuk mengisi lintang & bujur otomatis."}
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="loc-lat">Lintang</Label>

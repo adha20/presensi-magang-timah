@@ -4,14 +4,16 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
+  AlertCircle,
   ArrowLeft,
   BookOpenText,
   Check,
+  CheckCircle2,
   Eye,
   Image as ImageIcon,
+  Loader2,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { formatJamTitik, formatTanggalPanjang } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared/user-avatar";
@@ -29,12 +31,21 @@ import {
 export default function MentorReviewDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { db, decideReviewRequest, recordEvidenceAccess } = useAppStore();
+  const { db, decideReviewRequest, getSignedEvidenceUrl } = useAppStore();
 
   const [photoOpen, setPhotoOpen] = useState(false);
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const [evidenceUrl, setEvidenceUrl] = useState<string | null>(null);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [decisionType, setDecisionType] = useState<
     "approved" | "rejected" | null
   >(null);
+  const [resultDialog, setResultDialog] = useState<{
+    variant: "success" | "error";
+    title: string;
+    description: string;
+    redirectOnClose?: boolean;
+  } | null>(null);
 
   const req = db.reviewRequests.find((r) => r.id === params.id);
   if (!req) {
@@ -61,11 +72,27 @@ export default function MentorReviewDetailPage() {
     ? db.dailyLogs.find((l) => l.attendanceDayId === day.id)
     : undefined;
 
-  const handleOpenPhoto = () => {
-    recordEvidenceAccess(
-      `${req.evidenceLabel ?? "Foto presensi"} · ${intern?.internCode ?? "-"}`
-    );
+  const handleOpenPhoto = async () => {
     setPhotoOpen(true);
+    setEvidenceUrl(null);
+    setEvidenceError(null);
+    if (!req.evidenceId) {
+      setEvidenceError("Referensi foto bukti tidak tersedia pada pengajuan ini.");
+      return;
+    }
+    setEvidenceLoading(true);
+    try {
+      const res = await getSignedEvidenceUrl(req.evidenceId);
+      if (!res.ok || !res.data?.signedUrl) {
+        setEvidenceError(
+          !res.ok ? res.message : "Gagal memuat foto bukti dari server."
+        );
+        return;
+      }
+      setEvidenceUrl(res.data.signedUrl);
+    } finally {
+      setEvidenceLoading(false);
+    }
   };
 
   const handleDecision = async (decision: "approved" | "rejected", reason: string) => {
@@ -75,15 +102,30 @@ export default function MentorReviewDetailPage() {
       reason,
     });
     if (!res.ok) {
-      toast.error(res.message);
+      setResultDialog({
+        variant: "error",
+        title: "Gagal menyimpan keputusan",
+        description: res.message,
+      });
       return;
     }
-    toast.success(
-      decision === "approved"
-        ? "Pengajuan berhasil disetujui."
-        : "Pengajuan berhasil ditolak."
-    );
-    router.push("/mentor/reviews");
+    setResultDialog({
+      variant: "success",
+      title: decision === "approved" ? "Pengajuan disetujui" : "Pengajuan ditolak",
+      description:
+        decision === "approved"
+          ? `Pengajuan ${req.typeLabel.toLowerCase()} dari ${intern?.fullName ?? "peserta"} telah disetujui.`
+          : `Pengajuan ${req.typeLabel.toLowerCase()} dari ${intern?.fullName ?? "peserta"} telah ditolak.`,
+      redirectOnClose: true,
+    });
+  };
+
+  const handleCloseResultDialog = () => {
+    const shouldRedirect = resultDialog?.redirectOnClose;
+    setResultDialog(null);
+    if (shouldRedirect) {
+      router.push("/mentor/reviews");
+    }
   };
 
   return (
@@ -285,29 +327,56 @@ export default function MentorReviewDetailPage() {
         </div>
       </div>
 
-      {/* Modal Bukti Presensi (TW 108) */}
-      <Dialog open={photoOpen} onOpenChange={setPhotoOpen}>
-        <DialogContent className="max-w-[460px]">
+      {/* Modal Bukti Presensi (Signed URL Privat Supabase) */}
+      <Dialog
+        open={photoOpen}
+        onOpenChange={(open) => {
+          setPhotoOpen(open);
+          if (!open) {
+            setEvidenceUrl(null);
+            setEvidenceError(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-[500px]">
           <DialogHeader>
             <DialogTitle>Bukti presensi</DialogTitle>
           </DialogHeader>
-          <div className="px-6 py-7 flex flex-col items-center text-center">
-            <div className="h-[220px] w-[195px] rounded-[12px] border border-border-default bg-[#e6decf] overflow-hidden">
-              <svg viewBox="0 0 180 210" className="h-full w-full" aria-hidden="true">
-                <rect width="180" height="210" fill="#d9cfc0" />
-                <ellipse cx="90" cy="78" rx="46" ry="52" fill="#e4c58c" />
-                <path d="M40 210 C40 155, 62 140, 90 140 C118 140, 140 155, 140 210 Z" fill="#f7f5f0" />
-                <path d="M76 132 L90 154 L104 132" fill="#edd8c4" />
-                <ellipse cx="90" cy="84" rx="28" ry="34" fill="#ecd2ba" />
-              </svg>
-            </div>
+          <div className="px-6 py-6 flex flex-col items-center text-center">
+            {evidenceLoading ? (
+              <div className="flex h-[260px] w-full flex-col items-center justify-center gap-2.5 rounded-[12px] border border-border-default bg-surface-subtle text-[13px] text-text-secondary">
+                <Loader2 className="h-6 w-6 animate-spin text-action-blue" />
+                <span>Memuat foto bukti privat...</span>
+              </div>
+            ) : evidenceUrl ? (
+              <div className="w-full overflow-hidden rounded-[12px] border border-border-default bg-surface-subtle">
+                <img
+                  src={evidenceUrl}
+                  alt={`Foto presensi ${intern?.fullName ?? "peserta"}`}
+                  className="max-h-[420px] w-full object-contain bg-[#0f172a]"
+                  onError={() => {
+                    setEvidenceUrl(null);
+                    setEvidenceError(
+                      "Foto tidak dapat dimuat atau tautan sementara telah kedaluwarsa. Tutup lalu buka ulang untuk memuat tautan baru."
+                    );
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="flex h-[220px] w-full flex-col items-center justify-center gap-2 rounded-[12px] border border-border-default bg-surface-subtle px-5 text-[13px] text-text-secondary">
+                <ImageIcon className="h-7 w-7 text-text-subtle" />
+                <p className="font-medium text-[#c93b2f]">
+                  {evidenceError ?? "Foto bukti tidak tersedia."}
+                </p>
+              </div>
+            )}
             <p className="mt-4 text-[15px] font-bold text-brand-navy">
               {intern?.fullName} &nbsp;·&nbsp; {req.submittedAtWib} WIB
             </p>
             <p className="mt-1 text-[12px] text-text-muted">
-              Ilustrasi bukti privat. Akses dicatat dalam log audit.
+              Foto bukti privat (tautan sementara). Akses dicatat dalam log audit.
             </p>
-            <Button className="mt-6" onClick={() => setPhotoOpen(false)}>
+            <Button className="mt-5" onClick={() => setPhotoOpen(false)}>
               Kembali ke tinjauan
             </Button>
           </div>
@@ -330,6 +399,46 @@ export default function MentorReviewDetailPage() {
         }
         onConfirm={handleDecision}
       />
+
+      {/* Modal Pop-up Hasil Keputusan (Tengah) */}
+      <Dialog
+        open={Boolean(resultDialog)}
+        onOpenChange={(v) => {
+          if (!v) handleCloseResultDialog();
+        }}
+      >
+        <DialogContent className="max-w-[440px]">
+          {resultDialog && (
+            <div className="px-8 py-9 text-center">
+              <div
+                className={
+                  resultDialog.variant === "success"
+                    ? "mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-status-success-bg text-status-success"
+                    : "mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-status-danger-bg text-[#c93b2f]"
+                }
+              >
+                {resultDialog.variant === "success" ? (
+                  <CheckCircle2 className="h-7 w-7" />
+                ) : (
+                  <AlertCircle className="h-7 w-7" />
+                )}
+              </div>
+              <DialogTitle className="mt-4 text-[19px] font-bold text-brand-navy">
+                {resultDialog.title}
+              </DialogTitle>
+              <p className="mt-1.5 text-[14px] leading-[21px] text-text-secondary">
+                {resultDialog.description}
+              </p>
+              <Button
+                className="mt-6 min-w-[150px]"
+                onClick={handleCloseResultDialog}
+              >
+                {resultDialog.redirectOnClose ? "Kembali ke daftar" : "Tutup"}
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

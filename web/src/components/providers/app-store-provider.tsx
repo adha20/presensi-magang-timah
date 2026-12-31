@@ -397,12 +397,21 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       ]);
 
       setDb((prev) => {
-        const nextHolidays: HolidayItem[] = holidaysRes.items.map((h) => ({
-          id: h.id,
-          date: h.holiday_date,
-          name: h.description,
-          unitId: h.unit_id,
-        }));
+        const holidaySeen = new Set<string>();
+        const nextHolidays: HolidayItem[] = [];
+        for (const h of holidaysRes.items) {
+          const dedupKey = `${h.holiday_date}::${h.description}`;
+          if (holidaySeen.has(dedupKey)) {
+            continue;
+          }
+          holidaySeen.add(dedupKey);
+          nextHolidays.push({
+            id: h.id,
+            date: h.holiday_date,
+            name: h.description,
+            unitId: h.unit_id,
+          });
+        }
         const scheduleByUnit = new Map<string, typeof schedulesRes.items>();
         for (const s of schedulesRes.items) {
           const arr = scheduleByUnit.get(s.unit_id) ?? [];
