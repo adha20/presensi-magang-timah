@@ -73,7 +73,8 @@ export function CameraStage({ mode, active, back, onPhoto, banner }: {
 
 }
 
-export function PhotoPreview({ photo, location, caption, busy, back, onLoad, onError, banner, children }: React.PropsWithChildren<{
+export function PhotoPreview({ photo, location, caption, busy, back, onLoad, onError, banner, feedback, children }: React.PropsWithChildren<{
+  feedback?: React.ReactNode;
   photo: Photo;
   location?: string;
   caption: string;
@@ -91,9 +92,9 @@ export function PhotoPreview({ photo, location, caption, busy, back, onLoad, onE
         <Image source={{ uri: photo.uri }} style={StyleSheet.absoluteFill} resizeMode="cover"
           onLoad={onLoad} onError={onError} />
       </PhotoFrame>
-      <Text style={s.heading}>Wajah sudah terlihat jelas?</Text>
-      <Text style={s.detail}>{location ?? "Lokasi belum tersedia"} / {photo.time} WIB</Text>
-      <Text style={s.hint}>Foto {size.replace(".", ",")} · {caption}</Text>
+      {feedback ?? <Text style={s.heading}>Wajah sudah terlihat jelas?</Text>}
+      {!feedback && <Text style={s.detail}>{location ?? "Lokasi belum tersedia"} / {photo.time} WIB</Text>}
+      {!feedback && <Text style={s.hint}>Foto {size.replace(".", ",")} · {caption}</Text>}
       {children}
     </CapturePage>
   );

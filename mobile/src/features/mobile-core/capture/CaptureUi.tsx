@@ -23,35 +23,42 @@ function Icon({ name, color = c.slate, size = 20 }: { name: keyof typeof paths; 
   </Svg>;
 }
 
-export type NoticeKind = "invalid" | "offline" | "received" | "unknown";
+export type NoticeKind = "mismatch" | "enrollment" | "service" | "restart" | "invalid" | "offline" | "received" | "unknown";
 export function CaptureNotice({ kind, mode = "in", time }: { kind: NoticeKind; mode?: "in" | "out"; time?: string }) {
   const action = mode === "in" ? "masuk" : "pulang";
   const [title, body] = {
+    mismatch: ["Wajah belum terverifikasi", "Ambil ulang foto dengan satu wajah terlihat jelas."],
+    enrollment: ["Pendaftaran wajah diperlukan", "Hubungi admin PT TIMAH untuk mendaftarkan wajah Anda."],
+    service: ["Layanan verifikasi wajah terganggu", "Presensi belum tercatat. Coba lagi nanti."],
+    restart: ["Foto dan lokasi tidak valid", "Ulangi presensi dengan foto dan pengukuran lokasi baru."],
     invalid: ["Foto tidak valid", "Foto lebih dari 2 MB, terlalu kecil, atau tidak terbaca. Silakan ambil foto JPEG minimal 320 × 320 piksel."],
     offline: ["Koneksi terputus", "Sambungkan kembali ke internet, lalu cek status pengiriman."],
     received: ["Presensi " + action + " sudah diterima", "Presensi " + action + (time ? " pukul " + time + " WIB" : "") + " sudah tercatat. Tidak perlu kirim ulang."],
     unknown: ["Status pengiriman belum diketahui", "Cek status pengiriman. Kirim ulang hanya jika presensi belum diterima."]
   }[kind];
-  const color = kind === "invalid" ? c.red : kind === "received" ? c.teal : c.gold;
+  const danger = ["invalid", "mismatch", "restart"].includes(kind);
+  const color = danger ? "#FFB7B8" : kind === "received" ? "#72DED7" : "#F1D587";
   return (
-    <View accessibilityRole="alert" style={[s.row, s.notice, { borderColor: color }]}>
-      <Icon name={kind === "invalid" ? "info" : kind === "received" ? "check" : "clock"} color={color} />
+    <View accessibilityRole="alert" style={[s.row, s.notice]}>
+      <View style={s.noticeIcon}>
+        <Icon name={danger ? "info" : kind === "received" ? "check" : "clock"} color={color} size={17} />
+      </View>
       <View style={s.flex}>
-        <Text style={[s.strong, { color: kind === "invalid" ? c.danger : c.slate }]}>{title}</Text>
-        <Text style={[s.body, { marginTop: 4 }]}>{body}</Text>
+        <Text style={s.noticeTitle}>{title}</Text>
+        <Text style={s.noticeBody}>{body}</Text>
       </View>
     </View>
   );
 }
 
-type ButtonProps = { title: string; press?: () => void; light?: boolean; busy?: boolean; secondary?: boolean };
-export function Action({ title, press, light, busy, secondary }: ButtonProps) {
+type ButtonProps = { title: string; press?: () => void; light?: boolean; busy?: boolean; secondary?: boolean; hideCheck?: boolean };
+export function Action({ title, press, light, busy, secondary, hideCheck }: ButtonProps) {
   const color = secondary ? (light ? c.white : c.navy) : (light ? c.navy : c.white);
   return (
     <Pressable accessibilityRole="button" disabled={!press || busy} onPress={press}
       style={({ pressed }) => [s.row, s.button, { opacity: pressed ? 0.8 : 1,
         backgroundColor: secondary ? "transparent" : light ? c.white : c.navy }]}>
-      {busy ? <ActivityIndicator color={color} /> : light && !secondary && <Icon name="check" color={color} />}
+      {busy ? <ActivityIndicator color={color} /> : light && !secondary && !hideCheck && <Icon name="check" color={color} />}
       <Text style={[s.strong, { color, textAlign: "center", flexShrink: 1 }]}>{title}</Text>
     </Pressable>
   );
@@ -140,5 +147,8 @@ export const s = StyleSheet.create({
   button: { minHeight: 48, padding: 12, borderRadius: 25, justifyContent: "center", marginTop: 6 },
   panel: { backgroundColor: c.white, borderRadius: 20, borderColor: c.border, borderWidth: 1, padding: 20, alignSelf: "center", width: "100%", maxWidth: 366 },
   info: { backgroundColor: c.surface, borderRadius: 12, padding: 15, gap: 10, marginVertical: 16 },
-  notice: { padding: 14, backgroundColor: c.white, borderWidth: 1, borderRadius: 14, marginVertical: 10 }
+  notice: { alignItems: "flex-start", gap: 8, marginVertical: 5, paddingHorizontal: 4 },
+  noticeIcon: { paddingTop: 2 },
+  noticeTitle: { fontFamily: "InterSemiBold", fontSize: 14, lineHeight: 20, color: c.white },
+  noticeBody: { fontFamily: "InterRegular", fontSize: 13, lineHeight: 19, marginTop: 4, color: "#DDE3EF" }
 });

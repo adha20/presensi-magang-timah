@@ -17,9 +17,9 @@ import { LocationView } from "@/features/mobile-core/capture/LocationView";
 import { resolveEffectiveTimeLabel } from "@/utils/format";
 import { Action, CaptureNotice, CapturePage, PermissionPanel, s, type NoticeKind } from "@/features/mobile-core/capture/CaptureUi";
 import { useCapturePermission } from "@/features/mobile-core/capture/useCapturePermission";
-import { checkRecording, confirmed, gpsErrors } from "@/features/mobile-core/capture/rules";
+import { captureRejection, checkRecording, confirmed } from "@/features/mobile-core/capture/rules";
 import { readPhoto } from "@/features/mobile-core/capture/photo";
-import { locationMetrics, measureGps, sampleIssue } from "@/features/mobile-core/capture/gps";
+import { LocationSettingsError, locationMetrics, measureGps, sampleIssue } from "@/features/mobile-core/capture/gps";
 
 type Sample = Awaited<ReturnType<typeof measureGps>>;
 
@@ -34,7 +34,7 @@ export function AttendanceCaptureScreen() {
   const [loaded, setLoaded] = useState(false);
   const [gpsSample, setGpsSample] = useState<Sample | null>(null);
   const [result, setResult] = useState<ReceiptData | null>(null);
-  const [errorInfo, setErrorInfo] = useState<{ code: string; message: string } | null>(null);
+  const [errorInfo, setErrorInfo] = useState<{ code: string; message: string; settings?: LocationSettingsError["target"] } | null>(null);
   const [recordedTime, setRecordedTime] = useState<string>();
   const [notice, setNotice] = useState<NoticeKind | null>(null);
   const [busy, setBusy] = useState("");
@@ -52,7 +52,7 @@ export function AttendanceCaptureScreen() {
     try {
       await operation();
     } catch (err) {
-      setErrorInfo({ code: "LOCAL", message: err instanceof Error ? err.message : "Silakan coba lagi." });
+      setErrorInfo({ code: "LOCAL", settings: err instanceof LocationSettingsError ? err.target : undefined, message: err instanceof Error ? err.message : "Silakan coba lagi." });
     } finally {
       lock.current = false;
       setBusy("");
@@ -60,7 +60,10 @@ export function AttendanceCaptureScreen() {
   }
 
   function retake() {
-    if (lock.current) return;
+    if (!lock.current) resetCapture();
+  }
+
+  function resetCapture() {
     attempt.current = null;
     setRecordedTime(undefined);
     setNotice(null);
@@ -73,6 +76,19 @@ export function AttendanceCaptureScreen() {
   }
 
   const office = meToday?.location ?? null;
+
+  function invalidPhotoNotice() {
+    return gpsSample && sampleIssue(gpsSample, office) ? "restart" : "invalid";
+  }
+
+  async function photoIntact() {
+    if (!photo) return false;
+    try {
+      return (await readPhoto(photo.uri)).base64 === photo.base64;
+    } catch {
+      return false;
+    }
+  }
 
   async function freshSample(previous: Sample | null) {
     let sample: Sample;
@@ -95,6 +111,12 @@ export function AttendanceCaptureScreen() {
 
   function reMeasureGps() {
     void run("Mengukur lokasi…", async () => {
+      if (!await photoIntact()) {
+        // A server GPS rejection alone does not prove a second local failure.
+        setNotice(invalidPhotoNotice());
+        setStep("preview");
+        return;
+      }
       if (!await freshSample(null)) return;
       attempt.current = null;
       setRetry(false);
@@ -130,6 +152,11 @@ export function AttendanceCaptureScreen() {
     const status = checkRecording(data, previous.date, mode);
     if (status === "received") {
       await showRecorded(previous.date);
+    } else if (status === "retry" && sampleIssue(previous.gps, office)) {
+      // Changing GPS changes the request hash. Never replace an unresolved attempt.
+      setNotice("unknown");
+      setErrorInfo({ code: "CHECK", message: "GPS lama tidak dapat dipakai ulang. Periksa status di Beranda sebelum memulai lagi." });
+      return false;
     } else if (status === "retry") {
       setNotice(null);
       setRetry(true);
@@ -149,10 +176,13 @@ export function AttendanceCaptureScreen() {
         if (!await verifyAttempt()) return;
         setErrorInfo(null);
       }
-      try {
-        if ((await readPhoto(photo.uri)).base64 !== photo.base64) throw new Error();
-      } catch {
-        setNotice("invalid");
+      if (!await photoIntact()) {
+        if (retry) {
+          setNotice("unknown");
+          setErrorInfo({ code: "CHECK", message: "Foto awal tidak tersedia. Periksa status di Beranda." });
+        } else {
+          setNotice(invalidPhotoNotice());
+        }
         return;
       }
       if (!attempt.current) {
@@ -199,11 +229,22 @@ export function AttendanceCaptureScreen() {
           await showRecorded(attempt.current.date);
         } else if (err.code === "IDEMPOTENCY_CONFLICT") {
           setNotice("unknown");
-        } else if (["INVALID_PHOTO", "PHOTO_REQUIRED"].includes(err.code) || err.status === 413) {
-          setNotice("invalid");
         } else {
-          setErrorInfo({ code: err.code, message: err.message });
-          if (gpsErrors.has(err.code)) setStep("gps_failed");
+          const recovery = captureRejection(err.code, err.status);
+          if (recovery) {
+            attempt.current = null;
+            setRetry(false);
+          }
+          if (recovery === "camera") {
+            resetCapture();
+          } else if (recovery === "location") {
+            setErrorInfo({ code: err.code, message: err.message });
+            setStep("gps_failed");
+          } else if (recovery) {
+            setNotice(recovery);
+          } else {
+            setErrorInfo({ code: err.code, message: err.message });
+          }
         }
       }
     });
@@ -229,21 +270,24 @@ export function AttendanceCaptureScreen() {
 
   if (step === "preview" && photo) {
     const unresolved = notice === "unknown" || notice === "offline";
-    const received = notice === "received";
+    const leave = notice === "received" || notice === "enrollment" || notice === "service";
     return (
       <PhotoPreview photo={photo} location={meToday?.location?.name} busy={!!busy} back={back}
+        feedback={notice && <CaptureNotice kind={notice} mode={mode} time={recordedTime} />}
         caption={gpsSample ? "GPS sudah diambil" : "GPS diambil saat dikirim"}
         onLoad={() => setLoaded(true)}
-        onError={() => { setLoaded(false); if (!attempt.current) setNotice("invalid"); }}>
-        {notice && <CaptureNotice kind={notice} mode={mode} time={recordedTime} />}
+        onError={() => { setLoaded(false); if (!attempt.current) setNotice(current => current ?? invalidPhotoNotice()); }}>
         {errorInfo && <Text style={s.detail}>{errorInfo.message}</Text>}
         <View style={{ marginTop: 18 }}>
-          {received ? <Action light title="Kembali ke beranda" press={busy ? undefined : back} /> :
+          {leave ? <Action light hideCheck={notice !== "received"} title="Kembali ke beranda" press={busy ? undefined : back} /> :
             unresolved ? <Action light title={busy || "Cek status pengiriman"} busy={!!busy}
               press={() => run("Memeriksa status…", async () => { await verifyAttempt(); })} /> :
-            notice !== "invalid" && <Action light title={busy || (retry ? "Kirim ulang" : "Pakai foto & kirim")}
+            !notice && <Action light title={busy || (retry ? "Kirim ulang" : "Pakai foto & kirim")}
               busy={!!busy} press={loaded && permission.active ? submitAttendance : undefined} />}
-          {!unresolved && !received && <Action secondary light title="Ambil ulang" press={busy ? undefined : retake} />}
+          {!unresolved && !leave && !retry && (
+            <Action secondary light title={notice === "restart" ? "Ulangi presensi" : "Ambil ulang"}
+              press={busy ? undefined : retake} />
+          )}
         </View>
       </PhotoPreview>
     );
@@ -253,7 +297,7 @@ export function AttendanceCaptureScreen() {
     const date = meToday?.todayWib;
     const access = meToday?.internship.accessMode;
     return <LocationView {...locationMetrics(office, gpsSample)} name={office?.name}
-      busy={!!busy} back={back} measure={reMeasureGps}
+      busy={!!busy} back={back} measure={reMeasureGps} settings={errorInfo?.settings}
       code={errorInfo?.code ?? "LOCAL"} message={errorInfo?.message}
       correct={date && (access === "active" || access === "grace_period") ? () => {
         if (!lock.current) navigation.replace("CorrectionForm", {

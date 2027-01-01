@@ -2,24 +2,32 @@
 import { ActivityIndicator, Text, View } from "react-native";
 import { useAuth } from "@/context/AuthContext";
 import { CameraStage, PhotoPreview, type Photo } from "./CameraStage";
-import { Action, CaptureNotice, CapturePage, s } from "./CaptureUi";
+import { Action, CaptureNotice, CapturePage, s, type NoticeKind } from "./CaptureUi";
 import { useCapturePermission } from "./useCapturePermission";
 import { readPhoto } from "./photo";
 
-export function CameraSandbox({ close }: { close: () => void }) {
+type Props = {
+  close: () => void;
+  home: () => void;
+  scenario?: NoticeKind;
+  initial: Photo | null;
+  remember: (photo: Photo | null) => void;
+};
+
+export function CameraSandbox(props: Props) {
   const { authenticated } = useAuth();
   if (!__DEV__ || !authenticated) return null;
-  return <LocalCamera close={close} />;
+  return <LocalCamera {...props} />;
 }
 
-function LocalCamera({ close }: { close: () => void }) {
+function LocalCamera({ close, home, scenario, initial, remember }: Props) {
   const permission = useCapturePermission(true);
-  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [photo, setPhoto] = useState<Photo | null>(initial ?? null);
   const [loaded, setLoaded] = useState(false);
-  const [status, setStatus] = useState<"idle" | "busy" | "valid" | "invalid">("idle");
+  const [status, setStatus] = useState<"idle" | "busy" | "valid" | NoticeKind>(scenario ?? "idle");
   const lock = useRef(false);
   const busy = status === "busy";
-  const banner = <Text style={[s.hint, { marginTop: 0, marginBottom: 8 }]}>UJI LOKAL · Tanpa GPS dan unggahan</Text>;
+  const banner = <Text style={[s.hint, { marginTop: 0, marginBottom: 8 }]}>Foto uji tidak diunggah.</Text>;
 
   async function simulate() {
     if (!photo || !loaded || lock.current) return;
@@ -50,22 +58,32 @@ function LocalCamera({ close }: { close: () => void }) {
       </CapturePage>
     );
   }
-  if (!photo) return <CameraStage mode="in" active={permission.active} banner={banner} back={close} onPhoto={setPhoto} />;
+  if (!photo) return <CameraStage mode="in" active={permission.active} banner={banner} back={close} onPhoto={file => { remember(file); setPhoto(file); }} />;
+
+  const notice = status === "idle" || status === "busy" || status === "valid" ? null : status;
+  const leave = notice === "service" || notice === "enrollment" || notice === "received";
+  const check = notice === "offline" || notice === "unknown";
+  function retake() {
+    remember(null);
+    setStatus("idle");
+    setLoaded(false);
+    setPhoto(null);
+  }
 
   return (
-    <PhotoPreview photo={photo} location="Uji lokal" caption="Tanpa GPS" banner={banner}
-      busy={busy} back={close} onLoad={() => setLoaded(true)}
-      onError={() => { setLoaded(false); setStatus("invalid"); }}>
-      {status === "invalid" && <CaptureNotice kind="invalid" />}
+    <PhotoPreview photo={photo} location="Uji lokal" caption="Tanpa GPS"
+      feedback={notice && <CaptureNotice kind={notice} time={photo.time} />}
+      busy={busy} back={close} onLoad={() => setLoaded(true)} onError={() => setStatus("invalid")}>
       {status === "valid" && <Text accessibilityRole="alert" style={s.detail}>Foto valid. Tidak ada data yang dikirim.</Text>}
       <View style={{ marginTop: 18 }}>
-        <Action light title={busy ? "Memeriksa foto…" : "Simulasi lokal · Periksa foto"}
-          busy={busy} press={loaded && status !== "invalid" ? simulate : undefined} />
-        <Action secondary light title="Ambil ulang" press={busy ? undefined : () => {
-          setStatus("idle");
-          setLoaded(false);
-          setPhoto(null);
-        }} />
+        {leave ? <Action light hideCheck={notice !== "received"} title="Kembali ke beranda" press={home} /> :
+          check ? <Action light title="Cek status pengiriman" press={() => setStatus("received")} /> :
+          <>
+            {!notice && <Action light title={busy ? "Memeriksa foto?" : "Simulasi lokal ? Periksa foto"}
+              busy={busy} press={loaded ? simulate : undefined} />}
+            <Action secondary light title={notice === "restart" ? "Ulangi presensi" : "Ambil ulang"}
+              press={busy ? undefined : retake} />
+          </>}
       </View>
     </PhotoPreview>
   );

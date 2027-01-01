@@ -31,3 +31,17 @@ export const gpsErrors = new Set([
   "INVALID_COORDINATES", "GPS_ACCURACY_TOO_POOR", "INVALID_SAMPLE_TIME",
   "GPS_SAMPLE_EXPIRED", "GPS_SAMPLE_FUTURE_TIMESTAMP", "OUT_OF_RADIUS"
 ]);
+
+export function captureRejection(code: string, status: number) {
+  if (status === 413) return "invalid";
+  if (status !== 422) return null;
+  if (gpsErrors.has(code)) return "location";
+  switch (code) {
+    case "FACE_MISMATCH": return "mismatch";
+    case "INVALID_PHOTO": return "invalid";
+    case "PHOTO_REQUIRED": return "camera";
+    case "FACE_ENROLLMENT_REQUIRED": return "enrollment";
+    case "FACE_VERIFICATION_UNAVAILABLE": return "service";
+    default: return null;
+  }
+}

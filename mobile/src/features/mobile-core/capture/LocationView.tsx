@@ -1,5 +1,5 @@
 import React from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Linking, Platform, ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import Svg, { Circle, Path } from "react-native-svg";
@@ -12,6 +12,8 @@ const messages: Record<string, [string, string]> = {
   GPS_SAMPLE_EXPIRED: ["GPS kedaluwarsa", "Data lokasi lebih dari 60 detik. Silakan ukur ulang lokasi Anda."],
   MOCK_GPS_DETECTED: ["Indikasi lokasi simulasi", "Periksa pengaturan lokasi perangkat Anda sebelum melakukan presensi."],
   GPS_ACCURACY_TOO_POOR: ["GPS kurang akurat", "Pindah ke tempat terbuka, lalu ukur ulang lokasi Anda."],
+  INVALID_COORDINATES: ["Koordinat tidak valid", "Ukur ulang lokasi di tempat terbuka."],
+  INVALID_SAMPLE_TIME: ["Waktu GPS tidak valid", "Periksa waktu perangkat, lalu ukur ulang lokasi."],
   GPS_SAMPLE_FUTURE_TIMESTAMP: ["Waktu GPS tidak sesuai", "Periksa waktu perangkat, lalu ukur ulang lokasi Anda."],
   MEASURING: ["Sedang mengukur lokasi", "Tunggu hingga lokasi perangkat terbaca."],
   WITHIN_RADIUS: ["Di dalam radius", "Estimasi lokal saja. Tidak ada presensi yang dikirim."],
@@ -67,10 +69,21 @@ function MapArt({ name, code }: { name?: string; code: string }) {
 
 type Props = ReturnType<typeof locationMetrics> & {
   name?: string; code: string; message?: string; busy: boolean; back: () => void;
-  measure?: () => void; correct?: () => void; preview?: boolean; recorded?: string;
+  settings?: "app" | "location"; measure?: () => void; correct?: () => void; preview?: boolean; recorded?: string;
 };
 
-export function LocationView({ name, code, message, radius, distance, accuracy, busy, measure, correct, back, preview, recorded }: Props) {
+export function LocationView({ name, code, message, radius, distance, accuracy, busy, measure, correct, back, preview, recorded, settings }: Props) {
+  async function openSettings() {
+    try {
+      if (settings === "location" && Platform.OS === "android") {
+        await Linking.sendIntent("android.settings.LOCATION_SOURCE_SETTINGS");
+      } else {
+        await Linking.openSettings();
+      }
+    } catch {
+      Alert.alert("Buka pengaturan perangkat dan aktifkan lokasi secara manual.");
+    }
+  }
   const values = [distance, radius, accuracy];
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: "white" }}>
@@ -101,6 +114,9 @@ export function LocationView({ name, code, message, radius, distance, accuracy, 
             style={({ pressed }) => [s.button, { backgroundColor: navy, opacity: pressed || busy ? 0.75 : 1 }]}>
             <Text style={[s.caption, { color: "white" }]}>{busy ? "Mengukur lokasi…" : "Ukur ulang"}</Text>
           </Pressable>
+          {settings && <Pressable accessibilityRole="button" disabled={busy} onPress={openSettings} style={s.button}>
+            <Text style={s.caption}>Buka pengaturan</Text>
+          </Pressable>}
           {(correct || preview) && <Pressable accessibilityRole="button" disabled={!correct || busy} onPress={correct}
             style={({ pressed }) => [s.button, { opacity: pressed || busy ? 0.65 : 1 }]}>
             <Text style={s.caption}>Ajukan koreksi</Text>

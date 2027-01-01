@@ -8,16 +8,22 @@ function coordinates(lat: number, lng: number) {
   return Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lng) && Math.abs(lng) <= 180;
 }
 
+export class LocationSettingsError extends Error {
+  constructor(readonly target: "app" | "location", message: string) {
+    super(message);
+  }
+}
+
 export async function measureGps() {
   const current = await Location.getForegroundPermissionsAsync();
   const permission = !current.granted && current.canAskAgain
     ? await Location.requestForegroundPermissionsAsync() : current;
-  if (!permission.granted) throw new Error("Aktifkan izin lokasi di pengaturan aplikasi, lalu ukur ulang.");
+  if (!permission.granted) throw new LocationSettingsError("app", "Aktifkan izin lokasi di pengaturan aplikasi, lalu ukur ulang.");
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const loc = await Promise.race([
       (async () => {
-        if (!await Location.hasServicesEnabledAsync()) throw new Error("Aktifkan layanan lokasi perangkat, lalu ukur ulang.");
+        if (!await Location.hasServicesEnabledAsync()) throw new LocationSettingsError("location", "Aktifkan layanan lokasi perangkat, lalu ukur ulang.");
         return Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
       })(),
       new Promise<never>((_, reject) => {
