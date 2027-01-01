@@ -8,6 +8,7 @@ import {
   Clock,
   Download,
   Eye,
+  RefreshCw,
   UserCheck,
   UsersRound,
 } from "lucide-react";
@@ -29,8 +30,8 @@ import { ExportExcelModal } from "@/components/shared/export-excel-modal";
 import { Button } from "@/components/ui/button";
 
 export default function MentorOverviewPage() {
-  const { db, session } = useAppStore();
-  const today = APP_CONFIG.SIMULATION_TODAY_WIB;
+  const { db, session, loadingData, refreshData } = useAppStore();
+  const today = db.todayWib || APP_CONFIG.SIMULATION_TODAY_WIB;
   const mentorId = session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
   const mentorUser = db.users.find((u) => u.id === mentorId);
   const unit = db.units.find((u) => u.id === mentorUser?.unitId);
@@ -119,10 +120,20 @@ export default function MentorOverviewPage() {
             {formatHariTanggal(liveDateIso)} &nbsp;/&nbsp; {unit?.name ?? "Non-ERP"}
           </p>
         </div>
-        <Button onClick={() => setExportOpen(true)}>
-          <Download className="h-4 w-4" />
-          Unduh rekap
-        </Button>
+        <div className="flex items-center gap-2.5">
+          <Button
+            variant="outline"
+            disabled={loadingData}
+            onClick={() => void refreshData()}
+          >
+            <RefreshCw className={`h-4 w-4 ${loadingData ? "animate-spin" : ""}`} />
+            Muat ulang
+          </Button>
+          <Button onClick={() => setExportOpen(true)}>
+            <Download className="h-4 w-4" />
+            Unduh rekap
+          </Button>
+        </div>
       </div>
 
       {/* KPI Strip Mentor */}
@@ -289,7 +300,7 @@ export default function MentorOverviewPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border-default text-[14px]">
-              {rows.slice(0, 3).map((r) => (
+              {rows.map((r) => (
                 <tr
                   key={r.day.id}
                   className="hover:bg-surface-subtle transition-colors"

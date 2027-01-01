@@ -13,11 +13,9 @@ import {
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { apiRequest } from "@/lib/web-api-adapter";
 import { APP_CONFIG } from "@/lib/config";
+import { STATUS_FILTER_OPTIONS } from "@/lib/constants";
 import {
-  AVAILABLE_SIMULATION_DATES,
-  STATUS_FILTER_OPTIONS,
-} from "@/lib/constants";
-import {
+  buildAvailableAttendanceDates,
   formatJamTitik,
   formatTanggalPanjang,
   formatTanggalPendek,
@@ -246,6 +244,11 @@ function AttendanceSkeletonRows({ rows }: { rows: number }) {
 function MentorAttendanceTable({ title }: { title: string }) {
   const searchParams = useSearchParams();
   const { db, session } = useAppStore();
+  const todayWib = db.todayWib || APP_CONFIG.SIMULATION_TODAY_WIB;
+  const dateOptions = useMemo(
+    () => buildAvailableAttendanceDates(db.attendanceDays, todayWib),
+    [db.attendanceDays, todayWib]
+  );
   const pageSize = 10;
   const mentorId =
     session?.user.role === "mentor" ? session.user.id : "usr-mentor-arif";
@@ -253,7 +256,7 @@ function MentorAttendanceTable({ title }: { title: string }) {
   const unit = db.units.find((u) => u.id === mentor?.unitId);
 
   const [filter, setFilter] = useState<AttendanceFilter>({
-    date: APP_CONFIG.SIMULATION_TODAY_WIB,
+    date: todayWib,
     locationId: "all",
     status: searchParams.get("status") ?? "all",
   });
@@ -269,20 +272,6 @@ function MentorAttendanceTable({ title }: { title: string }) {
   const [selectedRow, setSelectedRow] = useState<DisplayAttendanceRow | null>(
     null
   );
-
-  const dateOptions = useMemo(() => {
-    const exists = AVAILABLE_SIMULATION_DATES.some(
-      (d) => d.value === APP_CONFIG.SIMULATION_TODAY_WIB
-    );
-    if (exists) return AVAILABLE_SIMULATION_DATES;
-    return [
-      {
-        value: APP_CONFIG.SIMULATION_TODAY_WIB,
-        label: formatTanggalPendek(APP_CONFIG.SIMULATION_TODAY_WIB),
-      },
-      ...AVAILABLE_SIMULATION_DATES,
-    ];
-  }, []);
 
   const loadPage = useCallback(
     async (activeFilter: AttendanceFilter, targetPage: number) => {
@@ -368,7 +357,7 @@ function MentorAttendanceTable({ title }: { title: string }) {
 
   const resetFilter = () =>
     updateFilter({
-      date: APP_CONFIG.SIMULATION_TODAY_WIB,
+      date: todayWib,
       locationId: "all",
       status: "all",
     });

@@ -14,7 +14,7 @@ export class LocationSettingsError extends Error {
   }
 }
 
-export async function measureGps() {
+export async function measureGps(allowRecent = false) {
   const current = await Location.getForegroundPermissionsAsync();
   const permission = !current.granted && current.canAskAgain
     ? await Location.requestForegroundPermissionsAsync() : current;
@@ -24,7 +24,30 @@ export async function measureGps() {
     const loc = await Promise.race([
       (async () => {
         if (!await Location.hasServicesEnabledAsync()) throw new LocationSettingsError("location", "Aktifkan layanan lokasi perangkat, lalu ukur ulang.");
-        return Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        try {
+          return await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        } catch (firstError) {
+          try {
+            return await Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.Balanced, mayShowUserSettingsDialog: false
+            });
+          } catch {
+            if (!await Location.hasServicesEnabledAsync()) {
+              throw new LocationSettingsError("location", "Aktifkan layanan lokasi perangkat, lalu ukur ulang.");
+            }
+            // Never reuse a cached sample for an explicit remeasurement.
+            if (allowRecent) {
+              const recent = await Location.getLastKnownPositionAsync({
+                maxAge: 45_000, requiredAccuracy: 50
+              }).catch(() => null);
+              if (recent) return recent;
+            }
+            if (firstError instanceof Error && /unsatisfied device settings|location.*unavailable|location.*disabled/i.test(firstError.message)) {
+              throw new LocationSettingsError("location", "Periksa pengaturan akurasi lokasi perangkat, lalu ukur ulang.");
+            }
+            throw firstError;
+          }
+        }
       })(),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("GPS belum merespons. Pindah ke tempat terbuka dan coba lagi.")), 15000);

@@ -6,19 +6,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-import type { SupabaseClient } from "../web/node_modules/@supabase/supabase-js";
+import type { SupabaseClient } from "../backend/node_modules/@supabase/supabase-js";
 
 const require = createRequire(import.meta.url);
-const { createClient } = require("../web/node_modules/@supabase/supabase-js") as typeof import("../web/node_modules/@supabase/supabase-js");
+const { createClient } = require("../backend/node_modules/@supabase/supabase-js") as typeof import("../backend/node_modules/@supabase/supabase-js");
 
 function loadEnvLocal() {
   const candidates = [
+    path.resolve(process.cwd(), "backend", ".env.local"),
     path.resolve(process.cwd(), "web", ".env.local"),
     path.resolve(process.cwd(), ".env.local")
   ];
   const envPath = candidates.find((p) => fs.existsSync(p));
   if (!envPath) {
-    throw new Error("File web/.env.local belum ditemukan. Salin web/.env.example menjadi web/.env.local terlebih dahulu.");
+    throw new Error("File backend/.env.local belum ditemukan. Salin backend/.env.example menjadi backend/.env.local terlebih dahulu.");
   }
   const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
   for (const line of lines) {

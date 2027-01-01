@@ -98,6 +98,38 @@ export function getInitials(fullName: string): string {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
+const REVIEW_CATEGORY_LABELS: Record<string, string> = {
+  gps_inaccurate: "GPS kurang akurat",
+  borderline_gps: "GPS dekat batas radius",
+  mock_gps: "Terdeteksi simulasi GPS",
+  face_verification: "Kendala verifikasi wajah",
+  forgot_checkout: "Lupa presensi pulang",
+  network_error: "Jaringan terputus",
+  field_assignment_change: "Perpindahan lokasi",
+  camera_unavailable: "Kendala kamera",
+};
+
+export function formatReviewReasonCategory(category?: string | null): string {
+  if (!category) return "-";
+  return REVIEW_CATEGORY_LABELS[category] ?? category;
+}
+
+export function buildAvailableAttendanceDates(
+  attendanceDays: Array<{ date: string }>,
+  todayWib: string
+): Array<{ value: string; label: string }> {
+  const set = new Set<string>();
+  if (todayWib) set.add(todayWib);
+  for (const d of attendanceDays) {
+    if (d.date) set.add(d.date);
+  }
+  const sorted = Array.from(set).sort((a, b) => b.localeCompare(a));
+  return sorted.map((iso) => ({
+    value: iso,
+    label: iso === todayWib ? `Hari ini (${formatTanggalPendek(iso)})` : formatTanggalPendek(iso),
+  }));
+}
+
 export function formatJamTitik(hhmm?: string | null): string {
   if (!hhmm) return "—";
   return hhmm.replace(":", ".");

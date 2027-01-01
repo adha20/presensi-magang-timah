@@ -1,18 +1,20 @@
 import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { clearBrowserTokenCache } from "@/lib/web-api-adapter";
 import type { UserProfile } from "@/types/domain";
 
 export async function signInWithSupabase(
   email: string,
   password: string
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true; accessToken?: string } | { ok: false; message: string }> {
   const normalized = email.trim().toLowerCase();
   if (!normalized || !password) {
     return { ok: false, message: "Email atau kata sandi salah." };
   }
 
   try {
+    clearBrowserTokenCache();
     const supabase = getSupabaseBrowserClient();
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
       email: normalized,
       password,
     });
@@ -24,7 +26,7 @@ export async function signInWithSupabase(
           : error.message,
       };
     }
-    return { ok: true };
+    return { ok: true, accessToken: data.session?.access_token };
   } catch (err) {
     return {
       ok: false,
@@ -34,6 +36,7 @@ export async function signInWithSupabase(
 }
 
 export async function signOutSupabase(): Promise<void> {
+  clearBrowserTokenCache();
   try {
     const supabase = getSupabaseBrowserClient();
     await supabase.auth.signOut();

@@ -5,8 +5,10 @@ node_modules/
 # Next.js / Web builds
 .next/
 **/.next/
-out/
-**/out/
+/out/
+/backend/out/
+/web/out/
+/mobile/out/
 dist/
 **/dist/
 build/

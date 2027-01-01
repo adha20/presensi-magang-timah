@@ -65,6 +65,7 @@ export function AttendanceCaptureScreen() {
 
   function resetCapture() {
     attempt.current = null;
+    setFaceFailure(null);
     setRecordedTime(undefined);
     setNotice(null);
     setErrorInfo(null);
@@ -73,6 +74,16 @@ export function AttendanceCaptureScreen() {
     setRetry(false);
     setLoaded(false);
     setStep("camera");
+  }
+
+  const [faceFailure, setFaceFailure] = useState<string | null>(null);
+  const date = meToday?.todayWib;
+  const access = meToday?.internship.accessMode;
+  const canCorrect = date && (access === "active" || access === "grace_period");
+  function correct(category: "gps_inaccurate" | "face_verification", note?: string) {
+    if (canCorrect && !lock.current) navigation.replace("CorrectionForm", {
+      prefillDate: date, prefillType: mode, prefillNote: note, prefillReasonCategory: category
+    });
   }
 
   const office = meToday?.location ?? null;
@@ -90,10 +101,10 @@ export function AttendanceCaptureScreen() {
     }
   }
 
-  async function freshSample(previous: Sample | null) {
+  async function freshSample(previous: Sample | null, forceNew = false) {
     let sample: Sample;
     try {
-      sample = previous ?? await measureGps();
+      sample = previous ?? await measureGps(!forceNew);
     } catch (error) {
       setGpsSample(null);
       setStep("gps_failed");
@@ -117,7 +128,7 @@ export function AttendanceCaptureScreen() {
         setStep("preview");
         return;
       }
-      if (!await freshSample(null)) return;
+      if (!await freshSample(null, true)) return;
       attempt.current = null;
       setRetry(false);
       setStep("preview");
@@ -241,6 +252,9 @@ export function AttendanceCaptureScreen() {
             setErrorInfo({ code: err.code, message: err.message });
             setStep("gps_failed");
           } else if (recovery) {
+            if (err.status === 422 && (err.code.startsWith("FACE_") || err.code === "INVALID_PHOTO")) {
+              setFaceFailure(err.message);
+            }
             setNotice(recovery);
           } else {
             setErrorInfo({ code: err.code, message: err.message });
@@ -288,22 +302,20 @@ export function AttendanceCaptureScreen() {
             <Action secondary light title={notice === "restart" ? "Ulangi presensi" : "Ambil ulang"}
               press={busy ? undefined : retake} />
           )}
+          {faceFailure && canCorrect && (
+            <Action secondary light title="Ajukan koreksi ke mentor"
+              press={busy ? undefined : () => correct("face_verification", faceFailure)} />
+          )}
         </View>
       </PhotoPreview>
     );
   }
 
   if (step === "gps_failed") {
-    const date = meToday?.todayWib;
-    const access = meToday?.internship.accessMode;
     return <LocationView {...locationMetrics(office, gpsSample)} name={office?.name}
       busy={!!busy} back={back} measure={reMeasureGps} settings={errorInfo?.settings}
       code={errorInfo?.code ?? "LOCAL"} message={errorInfo?.message}
-      correct={date && (access === "active" || access === "grace_period") ? () => {
-        if (!lock.current) navigation.replace("CorrectionForm", {
-          prefillDate: date, prefillType: mode, prefillNote: errorInfo?.message || undefined
-        });
-      } : undefined} />;
+      correct={canCorrect ? () => correct("gps_inaccurate", errorInfo?.message) : undefined} />;
   }
 
   return result ? <AttendanceReceipt data={result} home={back} /> : null;

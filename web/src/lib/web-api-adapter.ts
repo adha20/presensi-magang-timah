@@ -1,3 +1,4 @@
+import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import {
   getFirstWorkDayAfter,
   getReadOnlyStartDate,
@@ -50,17 +51,86 @@ async function parseApiResponse<T>(res: Response): Promise<T> {
   return parsed as T;
 }
 
+function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) {
+    return path;
+  }
+  const configured = (process.env.NEXT_PUBLIC_API_BASE_URL || "").trim().replace(/\/$/, "");
+  if (!configured) {
+    return path;
+  }
+  if (typeof window !== "undefined") {
+    try {
+      const parsed = new URL(configured);
+      const isLocalConfig = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+      const browserHost = window.location.hostname;
+      if (isLocalConfig && browserHost && browserHost !== "localhost" && browserHost !== "127.0.0.1") {
+        parsed.hostname = browserHost;
+        return `${parsed.origin}${path}`;
+      }
+    } catch {
+      // Gunakan string konfigurasi apa adanya jika bukan URL standar
+    }
+  }
+  return `${configured}${path}`;
+}
+
+let inFlightTokenPromise: Promise<string | null> | null = null;
+let cachedBrowserToken: { value: string | null; expiresAtMs: number } | null = null;
+
+export function clearBrowserTokenCache(): void {
+  cachedBrowserToken = null;
+  inFlightTokenPromise = null;
+}
+
+async function resolveBrowserAccessToken(): Promise<string | null> {
+  const now = Date.now();
+  if (cachedBrowserToken && cachedBrowserToken.expiresAtMs > now) {
+    return cachedBrowserToken.value;
+  }
+  if (inFlightTokenPromise) {
+    return inFlightTokenPromise;
+  }
+  inFlightTokenPromise = (async () => {
+    try {
+      const supabase = getSupabaseBrowserClient();
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token ?? null;
+      cachedBrowserToken = { value: token, expiresAtMs: Date.now() + 2_000 };
+      return token;
+    } catch {
+      return null;
+    } finally {
+      inFlightTokenPromise = null;
+    }
+  })();
+  return inFlightTokenPromise;
+}
+
+async function buildApiHeaders(
+  extra?: Record<string, string>,
+  explicitAccessToken?: string
+): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  const token = explicitAccessToken ?? (await resolveBrowserAccessToken());
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
 export async function apiRequest<T>(
   path: string,
-  init: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown } = {}
+  init: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; accessToken?: string } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {};
+  const extra: Record<string, string> = {};
   let body: string | undefined;
   if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
+    extra["Content-Type"] = "application/json";
     body = JSON.stringify(init.body);
   }
-  const res = await fetch(path, {
+  const headers = await buildApiHeaders(extra, init.accessToken);
+  const res = await fetch(resolveApiUrl(path), {
     method: init.method ?? "GET",
     headers,
     body,
@@ -74,12 +144,23 @@ export async function apiFormRequest<T>(
   formData: FormData,
   method: "POST" | "PATCH" = "POST"
 ): Promise<T> {
-  const res = await fetch(path, {
+  const headers = await buildApiHeaders();
+  const res = await fetch(resolveApiUrl(path), {
     method,
+    headers,
     body: formData,
     credentials: "include",
   });
   return parseApiResponse<T>(res);
+}
+
+export async function apiDownloadResponse(path: string): Promise<Response> {
+  const headers = await buildApiHeaders();
+  return fetch(resolveApiUrl(path), {
+    method: "GET",
+    headers,
+    credentials: "include",
+  });
 }
 
 export interface ServerMePayload {
@@ -193,11 +274,16 @@ export const EMPTY_DB_STATE: DatabaseState = {
   todayWib: getTodayWibIso(),
 };
 
-export async function fetchFullDatabaseState(me: ServerMePayload): Promise<DatabaseState> {
+export async function fetchFullDatabaseState(
+  me: ServerMePayload,
+  accessToken?: string
+): Promise<DatabaseState> {
   const todayWib = me.todayWib;
   const thirtyDaysAgo = addDaysIso(todayWib, -30);
 
   const isAdmin = me.actor.role === "admin";
+  const resolvedToken = accessToken ?? (await resolveBrowserAccessToken()) ?? undefined;
+  const reqInit = resolvedToken ? { accessToken: resolvedToken } : undefined;
 
   const [
     unitsRes,
@@ -212,7 +298,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
     auditRes,
     notificationsRes,
   ] = await Promise.all([
-    apiRequest<{ items: Array<{ id: string; code: string; name: string }> }>("/api/v1/admin/units"),
+    apiRequest<{ items: Array<{ id: string; code: string; name: string }> }>("/api/v1/admin/units", reqInit),
     apiRequest<{
       items: Array<{
         id: string;
@@ -223,7 +309,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
         radius_meters: number;
         is_active: boolean;
       }>;
-    }>("/api/v1/admin/locations"),
+    }>("/api/v1/admin/locations", reqInit),
     apiRequest<{
       items: Array<{
         id: string;
@@ -249,7 +335,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
           is_active?: boolean;
         } | null;
       }>;
-    }>("/api/v1/admin/internships"),
+    }>("/api/v1/admin/internships", reqInit),
     apiRequest<{
       items: Array<{
         id: string;
@@ -258,7 +344,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
         start_date: string;
         end_date: string;
       }>;
-    }>("/api/v1/admin/assignments"),
+    }>("/api/v1/admin/assignments", reqInit),
     apiRequest<{
       items: Array<{
         unit_id: string;
@@ -268,10 +354,10 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
         check_out_time: string;
         late_tolerance_minutes: number;
       }>;
-    }>("/api/v1/admin/schedules"),
+    }>("/api/v1/admin/schedules", reqInit),
     apiRequest<{
       items: Array<{ id: string; unit_id: string; holiday_date: string; description: string }>;
-    }>("/api/v1/admin/holidays"),
+    }>("/api/v1/admin/holidays", reqInit),
     apiRequest<{
       items: Array<{
         id: string;
@@ -315,7 +401,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
           base_location_id?: string;
         } | null;
       }>;
-    }>(`/api/v1/attendance?dateFrom=${thirtyDaysAgo}&dateTo=${todayWib}&pageSize=500`),
+    }>(`/api/v1/attendance?dateFrom=${thirtyDaysAgo}&dateTo=${todayWib}&pageSize=500`, reqInit),
     apiRequest<{
       reviewRequests: Array<{
         id: string;
@@ -384,7 +470,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
           base_location?: { name?: string } | null;
         } | null;
       }>;
-    }>("/api/v1/reviews?status=all"),
+    }>("/api/v1/reviews?status=all", reqInit),
     isAdmin
       ? apiRequest<{
           items: Array<{
@@ -396,7 +482,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
             intern_code: string | null;
             is_active: boolean;
           }>;
-        }>("/api/v1/admin/users")
+        }>("/api/v1/admin/users", reqInit)
       : Promise.resolve({ items: [] }),
     isAdmin
       ? apiRequest<{
@@ -409,7 +495,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
             created_at: string;
             actor?: { full_name?: string; role?: "intern" | "mentor" | "admin" } | null;
           }>;
-        }>("/api/v1/admin/audit-logs?limit=100")
+        }>("/api/v1/admin/audit-logs?limit=100", reqInit)
       : Promise.resolve({ items: [] }),
     apiRequest<{
       items: Array<{
@@ -422,7 +508,7 @@ export async function fetchFullDatabaseState(me: ServerMePayload): Promise<Datab
         is_read: boolean;
         created_at: string;
       }>;
-    }>("/api/v1/notifications?limit=40").catch(() => ({ items: [] })),
+    }>("/api/v1/notifications?limit=40", reqInit).catch(() => ({ items: [] })),
   ]);
 
   const units: Unit[] = unitsRes.items.map((u) => ({

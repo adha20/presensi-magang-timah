@@ -1,10 +1,10 @@
 /**
- * Uji end-to-end (live smoke test) terhadap server Next.js lokal + Supabase asli.
+ * Uji end-to-end (live smoke test) terhadap server Backend API lokal + Supabase asli.
  * Prasyarat:
- *  1. 4 file SQL di supabase/ sudah dijalankan di Supabase SQL Editor
- *  2. web/.env.local sudah diisi
+ *  1. File SQL di supabase/ sudah dijalankan di Supabase SQL Editor
+ *  2. backend/.env.local sudah diisi
  *  3. `npm run seed:demo` sudah dijalankan
- *  4. `npm run dev:web` / `npm run dev` sedang menyala di http://localhost:3000
+ *  4. `npm run dev:backend` / `npm run dev` sedang menyala di http://localhost:3000
  *
  * Cara pakai: npm run smoke:live
  */
@@ -14,18 +14,19 @@ import crypto from "node:crypto";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { createClient } = require("../web/node_modules/@supabase/supabase-js") as typeof import("../web/node_modules/@supabase/supabase-js");
+const { createClient } = require("../backend/node_modules/@supabase/supabase-js") as typeof import("../backend/node_modules/@supabase/supabase-js");
 
 const BASE_URL = (process.env.SMOKE_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 
 function loadEnvLocal() {
   const candidates = [
+    path.resolve(process.cwd(), "backend", ".env.local"),
     path.resolve(process.cwd(), "web", ".env.local"),
     path.resolve(process.cwd(), ".env.local")
   ];
   const envPath = candidates.find((p) => fs.existsSync(p));
   if (!envPath) {
-    throw new Error("File web/.env.local belum ada. Salin web/.env.example menjadi web/.env.local dulu.");
+    throw new Error("File backend/.env.local belum ada. Salin backend/.env.example menjadi backend/.env.local dulu.");
   }
   for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
     const t = line.trim();

@@ -7,6 +7,23 @@ import { CaptureNotice, CapturePage, PhotoFrame, s } from "./CaptureUi";
 import { readPhoto } from "./photo";
 import { withDeadline } from "./deadline";
 
+function selectSafePictureSize(sizes: string[]): string | undefined {
+  const parsed = sizes
+    .map((label) => {
+      const match = /^(\d+)x(\d+)$/i.exec(label.trim());
+      if (!match) return null;
+      const w = Number(match[1]);
+      const h = Number(match[2]);
+      return { label, w, h, maxDim: Math.max(w, h), minDim: Math.min(w, h) };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .filter((item) => item.minDim >= 480 && item.maxDim <= 2048);
+
+  if (parsed.length === 0) return undefined;
+  parsed.sort((a, b) => Math.abs(a.maxDim - 1280) - Math.abs(b.maxDim - 1280));
+  return parsed[0]?.label;
+}
+
 export type Photo = Awaited<ReturnType<typeof readPhoto>> & { time: string };
 
 export function CameraStage({ mode, active, back, onPhoto, banner }: {
@@ -19,6 +36,20 @@ export function CameraStage({ mode, active, back, onPhoto, banner }: {
   const cameraRef = useRef<CameraView | null>(null);
   const lock = useRef(false);
   const [busy, setBusy] = useState("");
+  const [pictureSize, setPictureSize] = useState<string>();
+  async function cameraReady() {
+    const camera = cameraRef.current;
+    if (!camera) return;
+    if (!pictureSize) {
+      try {
+        const sizes = await withDeadline(camera.getAvailablePictureSizesAsync(), 3000);
+        if (cameraRef.current === camera) setPictureSize(selectSafePictureSize(sizes));
+      } catch {
+        // Some devices only support the default capture size.
+      }
+    }
+    if (cameraRef.current === camera) setReady(true);
+  }
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [invalid, setInvalid] = useState(false);
@@ -53,7 +84,7 @@ export function CameraStage({ mode, active, back, onPhoto, banner }: {
       {banner}
       <PhotoFrame camera>
         {active && <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="front" mirror
-          onCameraReady={() => setReady(true)}
+          pictureSize={pictureSize} onCameraReady={cameraReady}
           onMountError={() => {
             setReady(false);
             setFailed(true);

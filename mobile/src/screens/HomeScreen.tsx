@@ -55,6 +55,30 @@ function LiveHome() {
     setRefreshing(true);
     try {
       const latest = await refreshToday();
+      if (latest?.today?.events) {
+        setTodayInTime(
+          resolveEffectiveTimeLabel(
+            latest.today.events,
+            latest.today.effectiveInEventId ?? null,
+            "in"
+          )
+        );
+        setTodayOutTime(
+          resolveEffectiveTimeLabel(
+            latest.today.events,
+            latest.today.effectiveOutEventId ?? null,
+            "out"
+          )
+        );
+        setReviewDayId(entryUnderReview({
+          attendance_events: latest.today.events,
+          effective_in_event_id: latest.today.effectiveInEventId ?? null
+        }) ? latest.today.id : null);
+        if (!latest.today.hasJournal) {
+          setJournalDay(null);
+          return;
+        }
+      }
       if (latest?.todayWib) {
         const att = await mobileApiFetch<AttendanceListResponse>(
           `/api/v1/attendance?dateFrom=${latest.todayWib}&dateTo=${latest.todayWib}`
@@ -63,6 +87,7 @@ function LiveHome() {
           ? att.items.find(item => item.id === latest.today.id && item.work_date_wib === latest.todayWib)
           : att.items[0];
         setJournalDay(day ?? null);
+        if (latest.today.events) return;
         setReviewDayId(day && entryUnderReview(day) ? day.id : null);
         if (day) {
           setTodayInTime(resolveEffectiveTimeLabel(day.attendance_events, day.effective_in_event_id, "in"));
@@ -72,6 +97,9 @@ function LiveHome() {
           setTodayOutTime("—");
         }
       }
+    } catch {
+      // The summary remains usable if the optional day detail is unavailable.
+      setJournalDay(null);
     } finally {
       setRefreshing(false);
     }
@@ -109,8 +137,8 @@ function LiveHome() {
     const detail = journalDay?.id === meToday.today.id && journalDay?.work_date_wib === meToday.todayWib
       ? journalDay : null;
     return (
-      <AttendanceHome data={meToday} inTime={detail && meToday.today.hasCheckedIn ? todayInTime : "—"}
-        outTime={detail && meToday.today.hasCheckedOut ? todayOutTime : "—"}
+      <AttendanceHome data={meToday} inTime={(meToday.today.events || detail) && meToday.today.hasCheckedIn ? todayInTime : "—"}
+        outTime={(meToday.today.events || detail) && meToday.today.hasCheckedOut ? todayOutTime : "—"}
         journalDay={finished || detail?.daily_logs ? detail : null}
         showSuccess={checkout && !!receipt && receipt.attendanceDayId === meToday.today.id
           && receipt.workDateWib === meToday.todayWib}

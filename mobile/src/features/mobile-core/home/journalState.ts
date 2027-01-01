@@ -5,7 +5,7 @@ export function needsJournal(data: MeTodayResponse) {
     && data.today.hasCheckedIn && !data.today.hasJournal && !data.today.hasCheckedOut;
 }
 
-export function entryUnderReview(day: AttendanceDayItem) {
+export function entryUnderReview(day: Pick<AttendanceDayItem, "attendance_events" | "effective_in_event_id">) {
   const entries = day.attendance_events.filter(event =>
     event.event_type === "in" && event.validation_status !== "rejected"
   );

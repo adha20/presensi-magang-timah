@@ -21,6 +21,7 @@ import { InfoBanner, PrimaryButton } from "@/components/UiPrimitives";
 
 const REASON_OPTIONS = [
   { key: "gps_inaccurate", label: "GPS kurang akurat" },
+  { key: "face_verification", label: "Kendala verifikasi wajah" },
   { key: "forgot_checkout", label: "Lupa presensi pulang" },
   { key: "network_error", label: "Jaringan terputus" },
   { key: "field_assignment_change", label: "Perpindahan lokasi" },
@@ -35,7 +36,9 @@ export function CorrectionFormScreen() {
   const [type, setType] = useState<"in" | "out">(route.params?.prefillType ?? "in");
   const [date, setDate] = useState(route.params?.prefillDate ?? meToday?.todayWib ?? "");
   const [proposedTime, setProposedTime] = useState(type === "in" ? "08:00" : "16:30");
-  const [reasonCategory, setReasonCategory] = useState("gps_inaccurate");
+  const [reasonCategory, setReasonCategory] = useState(
+    route.params?.prefillReasonCategory ?? "gps_inaccurate"
+  );
   const [reasonNote, setReasonNote] = useState(route.params?.prefillNote ?? "");
   const [journalSummary, setJournalSummary] = useState("");
   const [submitting, setSubmitting] = useState(false);

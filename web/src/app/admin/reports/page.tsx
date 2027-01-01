@@ -14,11 +14,12 @@ import {
 import { useAppStore } from "@/components/providers/app-store-provider";
 import { queryAttendanceRows } from "@/services/attendance.service";
 import { APP_CONFIG } from "@/lib/config";
+import { STATUS_FILTER_OPTIONS } from "@/lib/constants";
 import {
-  AVAILABLE_SIMULATION_DATES,
-  STATUS_FILTER_OPTIONS,
-} from "@/lib/constants";
-import { formatJamTitik, formatTanggalPendek } from "@/lib/utils";
+  buildAvailableAttendanceDates,
+  formatJamTitik,
+  formatTanggalPendek,
+} from "@/lib/utils";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { DailyStatusBadge } from "@/components/shared/status-badge";
 import { DataPagination } from "@/components/shared/data-pagination";
@@ -30,9 +31,14 @@ import type { AttendanceFilter } from "@/types/domain";
 function AdminReportsInner() {
   const searchParams = useSearchParams();
   const { db } = useAppStore();
+  const todayWib = db.todayWib || APP_CONFIG.SIMULATION_TODAY_WIB;
+  const dateOptions = useMemo(
+    () => buildAvailableAttendanceDates(db.attendanceDays, todayWib),
+    [db.attendanceDays, todayWib]
+  );
 
   const [filter, setFilter] = useState<AttendanceFilter>({
-    date: APP_CONFIG.SIMULATION_TODAY_WIB,
+    date: todayWib,
     unitId: "all",
     mentorId: "all",
     locationId: "all",
@@ -95,7 +101,7 @@ function AdminReportsInner() {
 
   const resetFilters = () => {
     setFilter({
-      date: APP_CONFIG.SIMULATION_TODAY_WIB,
+      date: todayWib,
       unitId: "all",
       mentorId: "all",
       locationId: "all",
@@ -144,7 +150,7 @@ function AdminReportsInner() {
                 aria-label="Pilih tanggal rekap"
                 className="h-[38px] appearance-none rounded-[8px] border border-border-control bg-white pl-9 pr-8 text-[13px] font-medium text-brand-navy focus:outline-none focus:border-brand-teal cursor-pointer"
               >
-                {AVAILABLE_SIMULATION_DATES.map((d) => (
+                {dateOptions.map((d) => (
                   <option key={d.value} value={d.value}>
                     {d.label}
                   </option>
