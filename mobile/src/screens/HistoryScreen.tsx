@@ -334,7 +334,7 @@ const styles = StyleSheet.create({
     borderRadius: 6
   },
   tabBtnActive: {
-    backgroundColor: COLORS.white
+    backgroundColor: COLORS.navy
   },
   tabText: {
     fontSize: 13,
@@ -342,7 +342,7 @@ const styles = StyleSheet.create({
     color: COLORS.slate
   },
   tabTextActive: {
-    color: COLORS.navy,
+    color: COLORS.white,
     fontWeight: "700"
   },
 
